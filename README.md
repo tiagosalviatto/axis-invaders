@@ -183,6 +183,10 @@ sem isso, celulares podem misturar arquivos velhos e novos.
 - *Game feel* (`src/juice.js`): tremor de tela por "trauma" (Eiserloh, GDC 2016), pausa curta no
   impacto, flash branco no inimigo atingido, recuo da nave, pontos subindo, placar que conta e
   vibração no Android. O tremor some se o celular pedir "reduzir movimento".
+- Interface animada sem biblioteca: *fade* entre telas, elementos entrando em cascata, botões
+  que encolhem e voltam com leve *overshoot* ao toque (com um toque de vibração no Android) e
+  realce no *hover* do PC, carta da nave escolhida que "pula", barras de atributo que enchem e
+  barra de vida do chefe que drena com atraso. Curvas de *easing* de Robert Penner.
 - Input por **ações** (teclado, mouse e toque alimentam a mesma camada) via Pointer Events;
   botões desenhados no próprio canvas.
 - No celular, canvas em retrato com a resolução real da tela (até 2×); *web app manifest*

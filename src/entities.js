@@ -423,6 +423,18 @@
     ctx.fillStyle = 'rgba(0,0,0,0.65)';
     ctx.fillRect(x, y, w, 8);
     const ratio = Math.max(0, boss.hp / boss.maxHp);
+    // "Ghost" segment (fighting-game style): lost health lingers in white for
+    // a moment, then drains down to the real value.
+    const now = performance.now();
+    if (boss.hpGhost == null || boss.hpGhost < ratio) boss.hpGhost = ratio;
+    if (boss.hpGhost > ratio) {
+      if (boss.hpHitAt == null || boss.hpLast !== boss.hp) { boss.hpHitAt = now; boss.hpLast = boss.hp; }
+      const dt = Math.min(0.05, (now - (boss.hpDrawAt || now)) / 1000);
+      if (now - boss.hpHitAt > 350) boss.hpGhost = Math.max(ratio, boss.hpGhost - dt * 0.6);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillRect(x + 1, y + 1, Math.floor((w - 2) * boss.hpGhost), 6);
+    }
+    boss.hpDrawAt = now;
     ctx.fillStyle = ratio > 0.4 ? '#3eff70' : (ratio > 0.2 ? '#ffd400' : '#ff3030');
     ctx.fillRect(x + 1, y + 1, Math.floor((w - 2) * ratio), 6);
   }

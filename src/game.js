@@ -25,6 +25,23 @@
   // The Android app (game + NFC invite), published next to the game.
   const APK_URL = 'https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk';
 
+  // Easing curves (Robert Penner's set, as used by CSS/animation libraries).
+  const clamp01 = (k) => (k < 0 ? 0 : k > 1 ? 1 : k);
+  const easeOutCubic = (k) => 1 - Math.pow(1 - clamp01(k), 3);
+  const easeOutBack = (k) => {
+    k = clamp01(k);
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2);
+  };
+
+  // Screen transitions: a short fade from black on every screen change, and
+  // elements entering one after another (see Game.ent). Shorter and without
+  // movement when the phone asks for reduced motion.
+  const FADE_IN = 0.22;     // seconds
+  const ENTER_TIME = 0.3;   // seconds for one element to settle
+  const ENTER_STAGGER = 0.06;
+  const ENTER_RISE = 18;    // px an element rises while entering
+
   const FONT = '"Courier New", Consolas, monospace';
   const font = (size) => `bold ${size}px ${FONT}`;
 
@@ -945,9 +962,43 @@
     }
 
     draw(t) {
+      const ctx = this.ctx;
+      const now = performance.now();
+      if (this.state !== this.shownState) {
+        // New screen: remember when it started (for the cascade) and fade it
+        // in. Intro -> play is the same scene, so no fade there.
+        const from = this.shownState;
+        this.shownState = this.state;
+        this.stateAt = now;
+        const sameScene = (from === STATES.INTRO && this.state === STATES.PLAY);
+        this.fadeUntil = (from === undefined || sameScene) ? 0
+          : now + FADE_IN * 1000 * (ns.juice.reduced ? 0.6 : 1);
+      }
+      this.entDy = 0;
       this.drawScene(t);
+      ctx.globalAlpha = 1;
+      this.entDy = 0;
       if (ns.coop.blocked(this)) this.drawConnectionOverlay();
+      if (now < this.fadeUntil) {
+        const k = (this.fadeUntil - now) / (FADE_IN * 1000);
+        ctx.fillStyle = `rgba(0,0,0,${Math.min(1, k * k).toFixed(3)})`; // ease-out
+        ctx.fillRect(0, 0, this.w, this.h);
+      }
     }
+
+    // Cascading entrance: element `i` of the current screen fades in and
+    // rises into place, a little after element i-1. Affects text() and
+    // button() drawn after this call (and anything drawn with ctx).
+    ent(i) {
+      const age = (performance.now() - (this.stateAt || 0)) / 1000 - i * ENTER_STAGGER;
+      const k = clamp01(age / ENTER_TIME);
+      this.ctx.globalAlpha = clamp01(k * 1.6);
+      this.entDy = ns.juice.reduced ? 0 : (1 - easeOutCubic(k)) * ENTER_RISE;
+      return k;
+    }
+
+    // Back to normal drawing after a cascaded block.
+    entDone() { this.ctx.globalAlpha = 1; this.entDy = 0; }
 
     drawScene(t) {
       const ctx = this.ctx;
@@ -1042,10 +1093,13 @@
       const cx = this.w / 2;
       const oy = this.oy;
       const mp = this.mp;
+      this.ent(0);
       this.text('MODO DUPLA', cx, 46 + oy, 34, '#FFD400');
       this.text('SALA', cx, 84 + oy, 13, '#888');
+      this.ent(1);
       this.text(mp.code, cx, 116 + oy, 44, '#fff');
 
+      this.ent(2);
       // QR of the invite URL, whole-pixel modules so it stays scannable.
       const qr = ns.qr && ns.qr.bitmap(mp.url, this.phone ? 6 : 5);
       let y = 150 + oy;
@@ -1054,11 +1108,13 @@
         ctx.drawImage(qr, Math.round(cx - qr.width / 2), Math.round(y));
         y += qr.width + 18;
       }
+      this.ent(3);
       const nfc = ns.native.available ? ns.native.nfcState() : null;
       this.text(nfc === 'on' ? 'o outro celular lê o QR com a câmera, ou encosta neste (NFC)'
         : 'o outro celular aponta a câmera para o QR', cx, y, 13, '#aaa');
       this.text(mp.url.replace(/^https?:\/\//, ''), cx, y + 22, 11, '#666');
 
+      this.ent(4);
       const st = ns.net.status;
       if (mp.error) {
         this.text('sem conexão com o servidor: ' + mp.error, cx, y + 54, 14, '#FF6060');
@@ -1069,6 +1125,7 @@
         this.text(status, cx, y + 54, 16, blink ? '#3eff70' : '#2a9d4a');
       }
 
+      this.ent(5);
       let by = this.fb - 40;
       this.button('VOLTAR' + this.kb('ESC'), cx, by, 260, 40, 'back');
       if (nfc) {
@@ -1099,11 +1156,16 @@
       const cx = this.w / 2;
       const cy = this.h / 2;
       const mp = this.mp;
+      this.ent(0);
       this.text('CONVITE', cx, cy - 150, 40, '#FFD400');
+      this.ent(1);
       this.text('SALA ' + (mp ? mp.code : this.inviteCode), cx, cy - 100, 26, '#fff');
       if (!mp) {
+        this.ent(2);
         this.text('alguém te chamou para jogar Axis Invaders em dupla', cx, cy - 56, 15, '#aaa');
+        this.ent(3);
         this.button('ENTRAR' + this.kb('SPACE'), cx, cy + 20 * this.S, 260, 50, 'confirm', { primary: true, size: 22 });
+        this.ent(4);
         this.button('AGORA NÃO', cx, cy + 90 * this.S, 260, 40, 'back');
         return;
       }
@@ -1114,7 +1176,9 @@
       else if (ns.net.status !== 'joined') msg = ns.net.status === 'reconnecting' ? 'reconectando…' : 'conectando…';
       else if (waited > 8) { msg = 'ninguém respondeu nesta sala — o convite pode ter expirado'; color = '#FFD45A'; }
       else msg = 'chamando o anfitrião…';
+      this.ent(2);
       this.text(msg, cx, cy - 40, 16, color);
+      this.ent(3);
       this.button('VOLTAR AO MENU', cx, cy + 60 * this.S, 280, 42, 'leave');
     }
 
@@ -1165,16 +1229,25 @@
     drawGameOver() {
       const cx = this.w / 2;
       if (this.mp) {
+        this.ent(0);
         this.text('GAME OVER', cx, this.h / 2 - 90, 58, '#FF3030');
+        this.ent(1);
         this.text(this.playerName + ' & ' + this.partnerName + ' caíram juntos', cx, this.h / 2 - 28, 19, '#fff');
+        this.ent(2);
         this.text(`SCORE DO TIME  ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 + 12, 18, '#aaa');
+        this.ent(3);
         this.button('VOLTAR AO INÍCIO' + this.kb('SPACE'), cx, this.h / 2 + 80 * this.S, 320, 48, 'confirm', { primary: true, size: 20 });
         return;
       }
+      this.ent(0);
       this.text('GAME OVER', cx, this.h / 2 - 90, 58, '#FF3030');
+      this.ent(1);
       this.text('bata o ponto e tente novamente amanhã', cx, this.h / 2 - 28, 19, '#fff');
+      this.ent(2);
       this.text(`SCORE  ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 + 12, 18, '#aaa');
+      this.ent(3);
       this.button('VOLTAR AO INÍCIO' + this.kb('SPACE'), cx, this.h / 2 + 80 * this.S, 320, 48, 'confirm', { primary: true, size: 20 });
+      this.ent(4);
       this.button('RANKING' + this.kb('R'), cx, this.h / 2 + 138 * this.S, 320, 40, 'ranking');
     }
 
@@ -1183,15 +1256,22 @@
       const cx = this.w / 2;
       const oy = this.oy;
       if (this.mp) {
+        this.ent(0);
         this.text('YOU WIN!', cx, this.h / 2 - 90, 50, '#FFD400');
+        this.ent(1);
         this.text(this.playerName + ' & ' + this.partnerName + ' zeraram o jogo', cx, this.h / 2 - 40, 18, '#fff');
         this.text(`SCORE DO TIME ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 - 8, 20, '#fff');
+        this.ent(2);
         this.button('MENU' + this.kb('SPACE'), cx, this.h / 2 + 70 * this.S, 280, 44, 'confirm', { primary: true });
         return;
       }
+      this.ent(0);
       this.text('YOU WIN!', cx, 70 + oy, 50, '#FFD400');
+      this.ent(1);
       this.text(`${this.playerName}  ·  SCORE ${String(this.score).padStart(6, '0')}`, cx, 112 + oy, 20, '#fff');
+      this.ent(2);
       this.text('RANKING GERAL', cx, 152 + oy, 18, '#FFD400');
+      this.ent(3);
       if (this.phone) {
         // Bigger buttons don't fit side by side on the narrow canvas: stack them.
         this.drawScoreTable(182 + oy, this.fb - 170);
@@ -1211,7 +1291,9 @@
       const cx = this.w / 2;
       const tabs = this.rankingTabs();
       const oy = this.oy;
+      this.ent(0);
       this.text('RANKING', cx, 48 + oy, 36, '#FFD400');
+      this.ent(1);
 
       // Tab strip (centered); the active tab is highlighted. Tabs shrink to fit
       // the width when more stages are added.
@@ -1225,18 +1307,22 @@
         tx += tabW + gap;
       });
 
+      this.ent(2);
       const cur = tabs[this.rankingTab];
       const sub = cur.stageId ? cur.stage.name : 'quem bateu o ponto até o fim';
       this.text(sub + (this.touchMode ? '' : '   (← → troca a aba)'), cx, 130 + oy, 13, '#888');
 
       this.drawScoreTable(160 + oy, this.phone ? this.fb - 80 : undefined);
+      this.ent(3);
       this.button('VOLTAR' + this.kb('ESC'), cx, this.fb - 40, 260, 40, 'back', { primary: true });
     }
 
     // Name prompt (the text field itself is the DOM overlay in the middle).
     drawName() {
       const cx = this.w / 2;
+      this.ent(0);
       this.text('QUEM ESTÁ JOGANDO?', cx, 110, 34, '#fff');
+      this.ent(1);
       this.text(this.mpIntent ? 'seu nome aparece para o parceiro (dupla não entra no ranking)'
         : 'seu nome vai para o ranking de cada fase que você concluir', cx, 150, 14, '#aaa');
       this.button('VOLTAR' + this.kb('ESC'), cx, this.fb - 40, 220, 38, 'back');
@@ -1249,24 +1335,34 @@
       if (this.mp) {
         // Co-op: team result only (no ranking in co-op for now).
         const last = this.stageIdx >= ns.stages.length - 1;
+        this.ent(0);
         this.text(`FASE ${this.stageIdx + 1} CONCLUÍDA`, cx, this.h / 2 - 120, 38, '#FFD400');
+        this.ent(1);
         this.text(stage.name, cx, this.h / 2 - 80, 18, '#fff');
+        this.ent(2);
         this.text(this.playerName + ' & ' + this.partnerName, cx, this.h / 2 - 36, 17, '#ddd');
         this.text(`PONTOS ${String(this.clearStageScore).padStart(6, '0')}  ·  TEMPO ${this.fmtTime(this.clearStageTime)}`,
           cx, this.h / 2 - 8, 16, '#ddd');
+        this.ent(3);
         this.text(`SCORE DO TIME ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 + 22, 16, '#aaa');
+        this.ent(4);
         if (this.advSent) this.text('aguardando ' + this.partnerName + '…', cx, this.h / 2 + 52, 13, '#888');
         this.button((last ? 'FINALIZAR' : 'CONTINUAR') + this.kb('SPACE'), cx, this.h / 2 + 100 * this.S, 280, 44, 'confirm',
           { primary: true, size: 20 });
         return;
       }
+      this.ent(0);
       this.text(`FASE ${this.stageIdx + 1} CONCLUÍDA`, cx, 54 + oy, 38, '#FFD400');
+      this.ent(1);
       this.text(stage.name, cx, 92 + oy, 18, '#fff');
       this.text(`${this.playerName}  ·  PONTOS ${String(this.clearStageScore).padStart(6, '0')}  ·  TEMPO ${this.fmtTime(this.clearStageTime)}`,
         cx, 124 + oy, 15, '#ddd');
+      this.ent(2);
       this.text('RANKING DA FASE', cx, 158 + oy, 16, '#FFD400');
+      this.ent(3);
       this.drawScoreTable(186 + oy, this.phone ? this.fb - 110 : undefined);
       if (this.boardOffline) this.text('offline — salvo localmente', cx, this.fb - 92, 12, '#d99');
+      this.ent(4);
       const last = this.stageIdx >= ns.stages.length - 1;
       this.button((last ? 'FINALIZAR' : 'CONTINUAR') + this.kb('SPACE'), cx, this.fb - 40, 280, 44, 'confirm',
         { primary: true, size: 20 });
@@ -1330,14 +1426,20 @@
 
     drawMenu() {
       const ctx = this.ctx;
+      this.ent(0);
       this.text('AXIS INVADERS', this.w / 2, this.h / 2 - 90, 60, '#fff');
+      this.ent(1);
       this.text('Beware of the dangers lurking about', this.w / 2, this.h / 2 - 40, 16, '#888');
       this.text('Nicholas Cage  -  BYD no trânsito  -  Samba Agregado', this.w / 2, this.h / 2 + 0, 16, '#aaa');
       // Spaced to stay clear of the keyboard help line below, also on a
       // phone held sideways (600 tall with enlarged buttons).
+      this.ent(2);
       this.button('JOGAR' + this.kb('SPACE'), this.w / 2, this.h / 2 + 60 * this.S, 260, 48, 'confirm', { primary: true, size: 22 });
+      this.ent(3);
       this.button('2 JOGADORES' + this.kb('2'), this.w / 2, this.h / 2 + 114 * this.S, 260, 40, 'duo');
+      this.ent(4);
       this.button('RANKING' + this.kb('R'), this.w / 2, this.h / 2 + 166 * this.S, 260, 40, 'ranking');
+      this.ent(5);
       if (!this.touchMode) {
         this.text('arrows / WASD = move    Space = fire    P = pause', this.w / 2, this.fb - 40, 13, '#666');
       }
@@ -1354,7 +1456,9 @@
       const bars = ns.ships.statBars();
 
       const oy = this.oy;
+      this.ent(0);
       this.text('SELECT YOUR SHIP', this.w / 2, 70 + oy, 40, '#fff');
+      this.ent(1);
       this.text(this.touchMode ? 'toque numa nave para escolher' : '← →  escolher    Space / Enter  confirmar',
         this.w / 2, 110 + oy, 15, '#888');
 
@@ -1371,6 +1475,16 @@
         const cardX = cx - cardW / 2;
         const cardY = 150 + oy;
         const cardH = 300;
+        // Cards enter one by one (their stat bars fill as they arrive); the
+        // chosen card pops with a little overshoot.
+        const k = this.ent(2 + i);
+        const rise = this.entDy;
+        this.entDy = 0;
+        const pop = selected ? this.cardPop() : 1;
+        ctx.save();
+        ctx.translate(cx, cardY + cardH / 2 + rise);
+        ctx.scale(pop, pop);
+        ctx.translate(-cx, -(cardY + cardH / 2));
         ctx.fillStyle = selected ? 'rgba(255,212,0,0.10)' : 'rgba(255,255,255,0.04)';
         ctx.fillRect(cardX, cardY, cardW, cardH);
         ctx.strokeStyle = selected ? '#FFD400' : 'rgba(255,255,255,0.15)';
@@ -1386,12 +1500,23 @@
         this.text(def.desc, cx, cardY + 140, this.fitSize(def.desc, this.ts(13), cardW - 12), '#aaa', 'center', true);
 
         // Stat bars.
-        this.drawStatBar('SPEED', cardX + 20, cardY + 175, cardW - 40, bars[id].speed);
-        this.drawStatBar('FIRE',  cardX + 20, cardY + 215, cardW - 40, bars[id].fireRate);
+        const fill = easeOutCubic((k - 0.3) / 0.7);
+        this.drawStatBar('SPEED', cardX + 20, cardY + 175, cardW - 40, bars[id].speed * fill);
+        this.drawStatBar('FIRE',  cardX + 20, cardY + 215, cardW - 40, bars[id].fireRate * fill);
+        ctx.restore();
       }
+      this.ent(2 + n);
 
       const label = !this.mp ? 'LANÇAR' : (this.mp.ready ? 'PRONTO ✓' : 'PRONTO');
       this.button(label + this.kb('SPACE'), this.w / 2, 530 + oy, 280, 50, 'confirm', { primary: true, size: 22 });
+    }
+
+    // Selected ship card: grows back from 94% with an overshoot when chosen.
+    cardPop() {
+      const now = performance.now();
+      if (this.popSel !== this.selIdx) { this.popSel = this.selIdx; this.popAt = now; }
+      const a = (now - this.popAt) / 1000;
+      return a < 0.28 ? 0.94 + 0.06 * easeOutBack(a / 0.28) : 1;
     }
 
     drawStatBar(label, x, y, w, ratio) {
@@ -1551,16 +1676,34 @@
         if (!opts.fixedW) w = Math.min(this.w - 40, Math.round(w * this.S));
         h = Math.round(h * this.S);
       }
+      const ey = this.entDy || 0; // cascading entrance (text() applies it to the label itself)
       const x = Math.round(cx - w / 2);
-      const y = Math.round(cy - h / 2);
+      const y = Math.round(cy + ey - h / 2);
       const primary = !!opts.primary;
-      ctx.fillStyle = primary ? 'rgba(255,212,0,0.16)' : 'rgba(255,255,255,0.06)';
-      ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = primary ? '#FFD400' : 'rgba(255,255,255,0.35)';
+
+      // Press feedback: squeeze to 92%, then spring back with a little
+      // overshoot (ease-out-back) in ~0.2 s. Hover (mouse only) brightens.
+      let s = 1;
+      const press = ns.ui.state.press;
+      if (press && press.action === action && press.payload === opts.payload) {
+        const a = (performance.now() - press.t) / 1000;
+        if (a < 0.06) s = 1 - 0.08 * (a / 0.06);
+        else if (a < 0.26) s = 0.92 + 0.08 * easeOutBack((a - 0.06) / 0.2);
+      }
+      const hv = ns.ui.state.hover;
+      const hover = !!hv && hv.x >= x && hv.x <= x + w && hv.y >= y && hv.y <= y + h;
+
+      const dw = w * s, dh = h * s;
+      const dx = Math.round(cx - dw / 2), dy = Math.round(cy + ey - dh / 2);
+      ctx.fillStyle = primary ? (hover ? 'rgba(255,212,0,0.28)' : 'rgba(255,212,0,0.16)')
+        : (hover ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)');
+      ctx.fillRect(dx, dy, dw, dh);
+      ctx.strokeStyle = primary ? '#FFD400' : (hover ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.35)');
       ctx.lineWidth = 2;
-      ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
-      this.text(label, cx, cy + 1, opts.size || 18, primary ? '#FFD400' : '#ddd');
-      ns.ui.add({ x, y, w, h }, action, opts.payload, opts.onPress);
+      ctx.strokeRect(dx + 1, dy + 1, dw - 2, dh - 2);
+      const size = this.ts(opts.size || 18) * s;
+      this.text(label, cx, cy + 1, Math.round(size), primary ? '#FFD400' : (hover ? '#fff' : '#ddd'), 'center', true);
+      ns.ui.add({ x, y, w, h }, action, opts.payload, opts.onPress); // hit area stays full size
     }
 
     // Key hint suffix shown only when the player is using the keyboard.
@@ -1595,6 +1738,7 @@
     text(str, x, y, size, color, align, exact) {
       const ctx = this.ctx;
       align = align || 'center';
+      y += this.entDy || 0; // cascading entrance of the current screen
       let s = exact ? size : this.ts(size);
       ctx.font = font(s);
       if (align === 'center') {

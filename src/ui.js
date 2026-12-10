@@ -39,6 +39,10 @@
     return null;
   }
 
+  // For press/hover feedback drawn by the game: the last pressed button
+  // (action + payload + time) and the mouse position (null for touch).
+  const state = { press: null, hover: null };
+
   function attach(cv) {
     canvas = cv;
     cv.addEventListener('pointerdown', (e) => {
@@ -46,6 +50,10 @@
       // Unlock WebAudio inside the gesture itself (required by iOS Safari).
       if (ns.audio) ns.audio.enable();
       const b = hit(toCanvas(e));
+      if (b) {
+        state.press = { action: b.action, payload: b.payload, t: performance.now() };
+        if (ns.juice) ns.juice.vibrate(8); // a light tick under the finger (Android)
+      }
       if (b && b.onPress) { /* handled on click, below */ }
       else if (b) ns.input.trigger(b.action, b.payload);
       else ns.input.trigger('tap');
@@ -57,10 +65,15 @@
       const b = hit(toCanvas(e));
       if (b && b.onPress) b.onPress();
     });
+    // Mouse hover (PC). Touch has no hover, so it's cleared for touch input.
+    cv.addEventListener('pointermove', (e) => {
+      state.hover = e.pointerType === 'mouse' ? toCanvas(e) : null;
+    });
+    cv.addEventListener('pointerleave', () => { state.hover = null; });
   }
 
   // The button under a pointer event, if any (lets touch steering skip buttons).
   function buttonAt(e) { return canvas ? hit(toCanvas(e)) : null; }
 
-  ns.ui = { begin, add, attach, toCanvas, buttonAt };
+  ns.ui = { begin, add, attach, toCanvas, buttonAt, state };
 })();
