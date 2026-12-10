@@ -6,6 +6,55 @@
            a.y < b.y + b.h && a.y + a.h > b.y;
   }
 
+  // Collision boxes (Boghog, "Bullet hell shmup 101"; "The 1-pixel collision
+  // box", Game Developer): the player's ship is hit only at its core, enemy
+  // shots hurt only at their middle, and the player's own shots hit with a
+  // little room to spare. Near misses then feel skilful instead of unfair.
+  const CORE_W = 0.36, CORE_H = 0.45;  // ship core, fraction of the sprite
+  const CORE_DY = 0.1;                 // core sits a bit below the nose
+  function hurtbox(e) {
+    const w = e.w * CORE_W, h = e.h * CORE_H;
+    return { x: e.x + (e.w - w) / 2, y: e.y + (e.h - h) / 2 + e.h * CORE_DY, w, h };
+  }
+  const ENEMY_SHOT_INSET = 2;          // px trimmed off each side of enemy shots
+  function enemyShotBox(b) {
+    const i = ENEMY_SHOT_INSET;
+    return { x: b.x + i, y: b.y + i, w: Math.max(1, b.w - 2 * i), h: Math.max(1, b.h - 2 * i) };
+  }
+  const PLAYER_SHOT_PAD = 3;           // px added on each side of the player's shots
+  function playerShotBox(b) {
+    const p = PLAYER_SHOT_PAD;
+    return { x: b.x - p, y: b.y, w: b.w + 2 * p, h: b.h };
+  }
+
+  // Tight box around a sprite's visible pixels (boss art has transparent
+  // margins), as fractions of its size; cached per bitmap.
+  const opaqueCache = new WeakMap();
+  function opaqueBox(bmp) {
+    if (opaqueCache.has(bmp)) return opaqueCache.get(bmp);
+    let box = { x: 0, y: 0, w: 1, h: 1 };
+    try {
+      const w = bmp.width, h = bmp.height;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const cx = c.getContext('2d');
+      cx.drawImage(bmp, 0, 0);
+      const d = cx.getImageData(0, 0, w, h).data;
+      let x0 = w, y0 = h, x1 = -1, y1 = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (d[(y * w + x) * 4 + 3] > 40) {
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (x1 >= x0 && y1 >= y0) box = { x: x0 / w, y: y0 / h, w: (x1 - x0 + 1) / w, h: (y1 - y0 + 1) / h };
+    } catch (e) { /* tainted canvas (file://): use the whole sprite */ }
+    opaqueCache.set(bmp, box);
+    return box;
+  }
+
   class Player {
     constructor(canvasW, canvasH, bitmap, stats) {
       stats = stats || {};
@@ -19,7 +68,8 @@
       const pad = stats.bottomPad || 0;
       this.x = (canvasW - this.w) / 2;
       this.y = canvasH - this.h - 24 - pad;
-      this.speed = stats.speed || 300; // px/s
+      this.speed = stats.speed || 300; // keyboard, px/s
+      this.sens = stats.sens || 1;     // touch steering multiplier
       this.cooldown = 0;
       this.cooldownMax = stats.cooldownMax || 0.28;
       // Vertical movement is restricted to the bottom band of the screen
@@ -36,23 +86,20 @@
       if (input.held('up'))    dy -= 1;
       if (input.held('down'))  dy += 1;
 
-      // Touch steering: a drag moves a target point; the ship chases it no
-      // faster than its own top speed (so fast/slow ships still feel different).
-      // Keyboard movement takes over and drops the target.
+      // Touch steering: the ship follows the finger's movement in the same
+      // frame, with no speed cap and no smoothing. A ship that trails a fast
+      // swipe reads as a control flaw on phones, and any lag hurts precise
+      // dragging (Jota et al., CHI 2013). Ships differ by sensitivity instead.
       const drag = input.takeDrag();
-      if (dx || dy) {
-        this.tx = null;
-      } else if (drag.dx || drag.dy || this.tx != null) {
-        if (this.tx == null) { this.tx = this.x; this.ty = this.y; }
-        this.tx = clamp(this.tx + drag.dx, margin, this.canvasW - margin - this.w);
-        this.ty = clamp(this.ty + drag.dy, this.yMin, this.yMax);
-        const sx = this.speed * dt, sy = this.speed * 0.75 * dt;
-        this.x += clamp(this.tx - this.x, -sx, sx);
-        this.y += clamp(this.ty - this.y, -sy, sy);
+      if (!dx && !dy && (drag.dx || drag.dy)) {
+        this.x = clamp(this.x + drag.dx * this.sens, margin, this.canvasW - margin - this.w);
+        this.y = clamp(this.y + drag.dy * this.sens, this.yMin, this.yMax);
       }
 
-      this.x += dx * this.speed * dt;
-      this.y += dy * this.speed * 0.75 * dt;
+      // Keyboard: diagonals no faster than straight lines.
+      const diag = dx && dy ? Math.SQRT1_2 : 1;
+      this.x += dx * diag * this.speed * dt;
+      this.y += dy * diag * this.speed * 0.75 * dt;
       if (this.x < margin) this.x = margin;
       if (this.x + this.w > this.canvasW - margin) this.x = this.canvasW - margin - this.w;
       if (this.y < this.yMin) this.y = this.yMin;
@@ -66,8 +113,23 @@
     draw(ctx) { ctx.drawImage(this.bitmap, this.x, this.y + (this.recoil || 0)); }
   }
 
+  // Ship drawing during play: blinks while invulnerable after a hit, and shows
+  // the small core that can actually be hit (drawn on top, so explosions and
+  // popups never hide it). Used for both ships in co-op.
+  function drawShip(ctx, ship, invuln, showCore) {
+    if (invuln > 0 && Math.floor(invuln * 12) % 2 === 0) return; // blink ~6 Hz
+    ship.draw(ctx);
+    if (!showCore) return;
+    const c = hurtbox(ship);
+    const cx = Math.round(c.x + c.w / 2), cy = Math.round(c.y + c.h / 2 + (ship.recoil || 0));
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
+    ctx.fillRect(cx - 3, cy - 3, 6, 6);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(cx - 2, cy - 2, 4, 4);
+  }
+
   class Bullet {
-    constructor(x, y, vy, owner, bitmap, vx = 0) {
+    constructor(x, y, vy, owner, bitmap, vx = 0, dmg = 1) {
       this.bitmap = bitmap;
       this.w = bitmap.width;
       this.h = bitmap.height;
@@ -76,6 +138,7 @@
       this.vx = vx;
       this.vy = vy;
       this.owner = owner;
+      this.dmg = dmg;   // damage to a boss (player shots)
       this.alive = true;
     }
     update(dt, canvasH, canvasW) {
@@ -319,12 +382,19 @@
       return fn ? fn(this, dt) : null;
     }
 
-    hit(hx, hy) {
-      this.hp -= 1;
+    hit(hx, hy, dmg) {
+      this.hp = Math.round((this.hp - (dmg == null ? 1 : dmg)) * 100) / 100;
       this.flashTimer = 0.1;
       this.hitGlow = 0.15;
       if (hx != null) { this.hitX = hx; this.hitY = hy; }
       if (this.hp <= 0) this.alive = false;
+    }
+
+    // What the player's shots can hit: the visible art, not the transparent
+    // margin around it.
+    body() {
+      const o = opaqueBox(this.bitmap);
+      return { x: this.x + o.x * this.w, y: this.y + o.y * this.h, w: o.w * this.w, h: o.h * this.h };
     }
 
     draw(ctx) {
@@ -569,6 +639,7 @@
 
   ns.entities = {
     Player, Bullet, Enemy, EnemyGrid, Particle, Boss,
-    aabb, spawnExplosion, spawnBigExplosion, bossBehaviors
+    aabb, hurtbox, enemyShotBox, playerShotBox, drawShip,
+    spawnExplosion, spawnBigExplosion, bossBehaviors
   };
 })();

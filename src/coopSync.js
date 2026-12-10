@@ -86,12 +86,16 @@
     if (pt.shotCredit < 1) return;
     pt.shotCredit -= 1;
     const stage = ns.stages[game.stageIdx];
-    // Starts where the guest fired it (no forward jump: it follows the same
-    // path as the guest's own copy, so it hits the same first enemy).
-    const b = new ns.entities.Bullet(s[0], s[1], -540 * stage.bulletSpeedMul * def.bulletSpeedMul,
-      'player', game.sprites.playerBullet);
-    b.pid = 1;
-    game.bullets.push(b);
+    // The guest's ship's volley, from where the guest fired it (no forward
+    // jump: it follows the same path as the guest's own copy, so it hits the
+    // same first enemy). The guest applies its shot cap; the credit above
+    // limits the rate here.
+    const vy = -540 * stage.bulletSpeedMul * def.bulletSpeedMul;
+    for (const v of ns.ships.volley(def, s[0], s[1], vy)) {
+      const b = new ns.entities.Bullet(v.x, v.y, v.vy, 'player', game.sprites.playerBullet, v.vx, v.dmg);
+      b.pid = 1;
+      game.bullets.push(b);
+    }
   }
 
   // Each frame on the host: glide the guest's ship (drawing only; hits use the
@@ -124,7 +128,7 @@
     for (const b of game.bullets) {
       if (!b.alive) continue;
       if (b.owner === 'enemy') eb.push([r(b.x), r(b.y), r(b.vx), r(b.vy), spriteKey(game, b.bitmap)]);
-      else if (b.pid !== 1) pb.push([r(b.x), r(b.y), r(b.vy)]); // guest draws its own shots
+      else if (b.pid !== 1) pb.push([r(b.x), r(b.y), r(b.vy), r(b.vx)]); // guest draws its own shots
     }
     return {
       n: ++game.mp.snapN,
@@ -134,13 +138,15 @@
       pz: game.paused ? 1 : 0,
       pe: game.mp.pauseSeq,
       pl: [
-        { x: r(game.player.x), y: r(game.player.y), lv: game.lives, a: game.dead ? 0 : 1 },
-        { lv: game.partnerLives, a: game.partnerDead ? 0 : 1 }
+        { x: r(game.player.x), y: r(game.player.y), lv: game.lives, a: game.dead ? 0 : 1,
+          iv: game.invuln > 0 ? r1(game.invuln) : 0 },
+        { lv: game.partnerLives, a: game.partnerDead ? 0 : 1,
+          iv: game.partnerInvuln > 0 ? r1(game.partnerInvuln) : 0 }
       ],
       g: { ox: grid.ox, oy: grid.oy, m: mask },
       bo: game.bosses.map(b => ({
         k: b.behaviorKey, r: b.role || '', al: b.alive ? 1 : 0,
-        x: r(b.x), y: r(b.y), hp: b.hp, mx: b.maxHp,
+        x: r(b.x), y: r(b.y), hp: r1(b.hp), mx: b.maxHp,
         fl: b.flashTimer > 0 ? r1(b.flashTimer * 100) / 100 : 0,
         hg: b.hitGlow > 0 ? [r1(b.hitGlow * 100) / 100, r(b.hitX), r(b.hitY)] : null,
         sl: b.sirenLeft ? 1 : 0,
@@ -196,6 +202,9 @@
     game.partnerDead = !host.a;
     game.lives = Math.max(0, Math.min(9, me.lv | 0));
     game.dead = !me.a;
+    // Blinking after a hit (the host decides; we count down between snapshots).
+    game.partnerInvuln = num(host.iv) ? host.iv : 0;
+    game.invuln = num(me.iv) ? me.iv : 0;
 
     game.grid.applyNet(s.g.ox, s.g.oy, s.g.m);
     syncBosses(game, s.bo || []);
@@ -211,8 +220,9 @@
       list.push(b);
     }
     for (const e of s.pb || []) {
-      const b = new ns.entities.Bullet(0, e[1], e[2], 'player', sp.playerBullet);
-      b.x = e[0];
+      const vx = num(e[3]) ? e[3] : 0; // sideways shots (ARTY's fan)
+      const b = new ns.entities.Bullet(0, e[1], e[2], 'player', sp.playerBullet, vx);
+      b.x = e[0] + vx * lag;
       b.y += e[2] * lag;
       list.push(b);
     }
@@ -300,14 +310,11 @@
     if (!game.dead) {
       me.update(dt, ns.input);
       let shot = null;
-      if (ns.input.held('fire') && me.canFire()) {
-        const def = ns.ships.defs[game.shipId];
-        const x = me.x + me.w / 2, y = me.y - 4;
-        game.myBullets.push(new ns.entities.Bullet(x, y,
-          -540 * stage.bulletSpeedMul * def.bulletSpeedMul, 'player', game.sprites.playerBullet));
+      if (ns.input.held('fire') && me.canFire() &&
+          game.fireVolley(ns.ships.defs[game.shipId], me, game.myBullets, 0)) {
         me.fire();
         ns.audio.playShoot();
-        shot = [r(x), r(y)];
+        shot = [r(me.x + me.w / 2), r(me.y - 4)]; // the host fires the same volley from here
       }
       if (shot) mp.shots.push(shot);
       const x = r(me.x), y = r(me.y);
@@ -332,15 +339,18 @@
     for (const b of game.myBullets) {
       b.update(dt, game.h, game.w);
       if (!b.alive) continue;
+      const box = ns.entities.playerShotBox(b);
       for (const e of game.grid.enemies) {
-        if (e.alive && ns.entities.aabb(b, e)) { b.alive = false; break; }
+        if (e.alive && ns.entities.aabb(box, e)) { b.alive = false; break; }
       }
       if (b.alive) {
         for (const boss of game.bosses) {
-          if (boss.alive && ns.entities.aabb(b, boss)) { b.alive = false; break; }
+          if (boss.alive && ns.entities.aabb(box, boss.body())) { b.alive = false; break; }
         }
       }
     }
+    if (game.invuln > 0) game.invuln -= dt;
+    if (game.partnerInvuln > 0) game.partnerInvuln -= dt;
     game.myBullets = game.myBullets.filter(b => b.alive);
 
     for (const b of game.bullets) b.update(dt, game.h, game.w);

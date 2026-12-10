@@ -42,6 +42,14 @@
   const ENTER_STAGGER = 0.06;
   const ENTER_RISE = 18;    // px an element rises while entering
 
+  // After a hit the ship blinks and can't be hit again for a moment, and the
+  // enemy shots right around it vanish (Boghog, "Bullet hell shmup 101": a
+  // couple of seconds of invincibility after a death). Two hits from one
+  // volley read as unfair, and unfair deaths are what players blame the game
+  // for (Juul, "Fear of Failing?", 2009).
+  const INVULN = 1.5;        // seconds
+  const CLEAR_RADIUS = 110;  // px around the ship cleared of enemy shots
+
   const FONT = '"Courier New", Consolas, monospace';
   const font = (size) => `bold ${size}px ${FONT}`;
 
@@ -178,6 +186,8 @@
       this.dead = false;
       this.partnerDead = false;
       this.advSent = false;
+      this.invuln = 0;
+      this.partnerInvuln = 0;
       if (this.mp) {
         // Co-op: host ship on the left, guest ship on the right. Anyone out of
         // lives comes back for the new stage with one.
@@ -409,20 +419,53 @@
       this.fx('p', Math.round(x), Math.round(y), text, color || '');
     }
 
-    // Which ship (if any) an enemy shot touches: 'me', 'partner' or null.
+    // Which ship (if any) an enemy shot or beam touches: 'me', 'partner' or
+    // null. Only a ship's core counts, and not while it blinks after a hit.
     shipHitBy(rect) {
-      if (!this.dead && ns.entities.aabb(rect, this.player)) return 'me';
-      if (this.partner && !this.partnerDead && ns.entities.aabb(rect, this.partnerBox())) return 'partner';
+      const E = ns.entities;
+      if (!this.dead && this.invuln <= 0 && E.aabb(rect, E.hurtbox(this.player))) return 'me';
+      if (this.partner && !this.partnerDead && this.partnerInvuln <= 0 &&
+          E.aabb(rect, E.hurtbox(this.partnerBox()))) return 'partner';
       return null;
+    }
+
+    // Fire one volley of ship `def` from `ship` into `list`, unless that ship
+    // already has its maximum on screen (shots with the same pid still flying).
+    // Returns the new bullets, or null when the cap holds it back.
+    fireVolley(def, ship, list, pid) {
+      let flying = 0;
+      for (const b of list) if (b.alive && b.owner === 'player' && (b.pid || 0) === pid) flying++;
+      if (flying + def.volley.length > def.maxVolleys * def.volley.length) return null;
+      const stage = ns.stages[this.stageIdx];
+      const vy = -540 * stage.bulletSpeedMul * def.bulletSpeedMul;
+      const out = ns.ships.volley(def, ship.x + ship.w / 2, ship.y - 4, vy).map(v => {
+        const b = new ns.entities.Bullet(v.x, v.y, v.vy, 'player', this.sprites.playerBullet, v.vx, v.dmg);
+        if (pid) b.pid = pid;
+        return b;
+      });
+      list.push(...out);
+      return out;
+    }
+
+    // Enemy shots near a ship that was just hit disappear (bullet cancel).
+    clearShotsNear(x, y) {
+      const r2 = CLEAR_RADIUS * CLEAR_RADIUS;
+      for (const b of this.bullets) {
+        if (!b.alive || b.owner !== 'enemy') continue;
+        const dx = b.x + b.w / 2 - x, dy = b.y + b.h / 2 - y;
+        if (dx * dx + dy * dy < r2) b.alive = false;
+      }
     }
 
     // A ship takes a hit. Solo: game over at 0 lives. Co-op: that ship sits
     // out until the next stage; game over when both are out.
     hurt(who, flash, buzzMs, palette) {
       if (who === 'me' ? this.dead : this.partnerDead) return; // already out
-      const ent = who === 'me' ? this.player : this.partner;
+      const ent = who === 'me' ? this.player : this.partnerBox();
       this.boom(ent.x + ent.w / 2, ent.y + ent.h / 2, palette, false);
       this.sfx('hit');
+      this.clearShotsNear(ent.x + ent.w / 2, ent.y + ent.h / 2);
+      if (who === 'me') this.invuln = INVULN; else this.partnerInvuln = INVULN;
       if (who === 'me') {
         this.lives -= 1;
         this.flash = flash;
@@ -811,23 +854,21 @@
       if (ns.input.pressed('pause')) this.setPaused(!this.paused);
       if (this.mp && this.mp.role === 'guest') { ns.coopSync.guestPlay(this, dt); return; }
       if (this.paused) return;
+      // The ships keep answering the finger during hitstop; only the world
+      // holds still (a frozen ship under a moving thumb feels like lag).
+      if (!this.dead) this.player.update(dt, ns.input);
+      if (this.partner) ns.coopSync.followPartner(this, dt); // co-op: guest's ship
       if (ns.juice.frozen()) return; // hitstop: the world holds still for a beat
 
       this.stageTime += dt;
-
-      if (!this.dead) this.player.update(dt, ns.input);
-      if (this.partner) ns.coopSync.followPartner(this, dt); // co-op: guest's ship
+      if (this.invuln > 0) this.invuln -= dt;
+      if (this.partnerInvuln > 0) this.partnerInvuln -= dt;
 
       if (!this.dead && ns.input.held('fire') && this.player.canFire()) {
-        this.bullets.push(new ns.entities.Bullet(
-          this.player.x + this.player.w / 2,
-          this.player.y - 4,
-          -540 * stage.bulletSpeedMul * ns.ships.defs[this.shipId].bulletSpeedMul,
-          'player',
-          this.sprites.playerBullet
-        ));
-        this.player.fire();
-        ns.audio.playShoot();
+        if (this.fireVolley(ns.ships.defs[this.shipId], this.player, this.bullets, 0)) {
+          this.player.fire();
+          ns.audio.playShoot();
+        }
       }
 
       const shoot = this.grid.update(dt);
@@ -865,9 +906,10 @@
         if (!b.alive) continue;
         if (b.owner === 'player') {
           let hit = false;
+          const shot = ns.entities.playerShotBox(b);
           for (const e of this.grid.enemies) {
             if (!e.alive) continue;
-            if (ns.entities.aabb(b, e)) {
+            if (ns.entities.aabb(shot, e)) {
               e.alive = false;
               b.alive = false;
               this.score += stage.pointsPerKill;
@@ -884,19 +926,20 @@
           if (!hit) {
             for (const boss of this.bosses) {
               if (!boss.alive) continue;
-              if (!ns.entities.aabb(b, boss)) continue;
+              if (!ns.entities.aabb(shot, boss.body())) continue;
               b.alive = false;
-              boss.hit(b.x + b.w / 2, b.y);
-              this.score += 50;
+              boss.hit(b.x + b.w / 2, b.y, b.dmg);
+              const pts = Math.round(50 * b.dmg); // points follow damage, so every ship earns alike
+              this.score += pts;
               this.boom(b.x + b.w / 2, b.y, this.bossPalette(boss), false);
-              this.popup(b.x + b.w / 2, b.y, '+50', '#FFB060');
+              this.popup(b.x + b.w / 2, b.y, '+' + pts, '#FFB060');
               this.sfx(boss.alive ? 'bossHit' : 'explode');
               if (!boss.alive) this.onBossDefeated(boss);
               break;
             }
           }
         } else {
-          const who = this.shipHitBy(b);
+          const who = this.shipHitBy(ns.entities.enemyShotBox(b));
           if (who) {
             b.alive = false;
             this.hurt(who, 0.35, 60, ns.sprites.PALETTES[this.stageIdx]);
@@ -910,11 +953,13 @@
         const beamRect = boss.beamRect(this.h);
         if (!beamRect) continue;
         const beamPal = ['#FF1418', '#FFFFFF', '#FFA040'];
-        if (!boss.beam.damaged && !this.dead && ns.entities.aabb(beamRect, this.player)) {
+        const E = ns.entities;
+        if (!boss.beam.damaged && !this.dead && this.invuln <= 0 && E.aabb(beamRect, E.hurtbox(this.player))) {
           boss.beam.damaged = true;
           this.hurt('me', 0.45, 90, beamPal);
         }
-        if (this.partner && !boss.beam.damagedP && !this.partnerDead && ns.entities.aabb(beamRect, this.partnerBox())) {
+        if (this.partner && !boss.beam.damagedP && !this.partnerDead && this.partnerInvuln <= 0 &&
+            E.aabb(beamRect, E.hurtbox(this.partnerBox()))) {
           boss.beam.damagedP = true;
           this.hurt('partner', 0.45, 90, beamPal);
         }
@@ -1038,9 +1083,12 @@
         // World layer shakes with the camera; the HUD below stays steady.
         ctx.save();
         ns.juice.applyShake(ctx, this.w, this.h);
-        if (!this.dead) this.player.draw(ctx);
+        // No blinking while paused (the timer is frozen: a ship caught in a
+        // hidden blink frame would vanish under the pause screen).
+        const blink = (v) => (this.paused ? 0 : v);
+        if (!this.dead) ns.entities.drawShip(ctx, this.player, blink(this.invuln), this.state === STATES.PLAY);
         if (this.partner && !this.partnerDead) {
-          this.partner.draw(ctx);
+          ns.entities.drawShip(ctx, this.partner, blink(this.partnerInvuln), false);
           this.text(this.partnerName, this.partner.x + this.partner.w / 2,
             this.partner.y + this.partner.h + 10, 11, 'rgba(255,255,255,0.55)');
         }
@@ -1504,8 +1552,9 @@
 
         // Stat bars.
         const fill = easeOutCubic((k - 0.3) / 0.7);
-        this.drawStatBar('SPEED', cardX + 20, cardY + 175, cardW - 40, bars[id].speed * fill);
-        this.drawStatBar('FIRE',  cardX + 20, cardY + 215, cardW - 40, bars[id].fireRate * fill);
+        this.drawStatBar('SPEED', cardX + 20, cardY + 170, cardW - 40, bars[id].speed * fill);
+        this.drawStatBar('POWER', cardX + 20, cardY + 207, cardW - 40, bars[id].power * fill);
+        this.drawStatBar('AREA',  cardX + 20, cardY + 244, cardW - 40, bars[id].area * fill);
         ctx.restore();
       }
       this.ent(2 + n);

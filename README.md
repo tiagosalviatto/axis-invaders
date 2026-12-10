@@ -30,14 +30,26 @@ abrem com uma breve cutscene narrando o contexto:
 
 ## Naves
 
-Depois de escolher a nave você informa seu nome (fica lembrado no aparelho). Cada nave muda a
-jogabilidade:
+Depois de escolher a nave você informa seu nome (fica lembrado no aparelho). As três causam
+quase o mesmo dano por segundo num alvo grande quando todos os tiros acertam (cerca de 4 de
+vida do chefe por segundo); o que muda é **como** atiram:
 
-| Nave     | Perfil          | Movimento | Cadência de tiro |
-|----------|-----------------|-----------|------------------|
-| **BS**   | Equilibrada (?) | médio     | média            |
-| **PC**   | Agilizada       | rápido    | mais lenta       |
-| **ARTY** | Potente         | lento     | muito rápida     |
+| Nave     | Tiro                                   | Sensibilidade | Melhor contra                  |
+|----------|----------------------------------------|---------------|--------------------------------|
+| **BS**   | Duplo, abrindo um pouco                | 1,0×          | um pouco de tudo               |
+| **PC**   | Agulha única, rápida e forte (0,9)     | 1,15×         | chefes, de longe               |
+| **ARTY** | Leque de 3 (0,4 cada)                  | 0,85×         | a grade; no chefe, chegue perto |
+
+Cada nave tem no máximo **5 rajadas na tela**: uma nova só sai quando uma antiga acerta ou
+some. Atirar de mais perto (os tiros chegam antes) dispara mais vezes, como no limite de
+tiros do Galaga.
+
+**Regras de acerto:**
+- Só o **núcleo** da nave (o ponto branco no meio dela, cerca de 1/3 do desenho) leva dano: tiro
+  que raspa na asa não conta.
+- Depois de levar um tiro a nave **pisca por 1,5 s** sem poder ser atingida, e os tiros
+  inimigos num raio de ~110 px somem.
+- O seu tiro acerta com 3 px de folga de cada lado; o tiro inimigo só acerta pelo miolo.
 
 ## Chefões
 
@@ -63,9 +75,10 @@ Sem conexão, o jogo cai num placar local automaticamente.
 O jogo detecta o celular e se adapta:
 
 - **Tela cheia em pé** — o campo de jogo acompanha o formato da tela, até a borda de baixo.
-- **Arraste o dedo em qualquer lugar** para mover a nave (ela segue no limite de velocidade
-  dela, então cada nave mantém sua personalidade). **O tiro é automático** enquanto o dedo
-  está na tela. A nave fica um pouco acima do rodapé para o polegar não cobri-la.
+- **Arraste o dedo em qualquer lugar** para mover a nave: ela acompanha o dedo no mesmo
+  quadro, sem limite de velocidade nem atraso (cada nave tem a própria sensibilidade).
+  **O tiro é automático** enquanto o dedo está na tela. A nave fica um pouco acima do rodapé
+  para o polegar não cobri-la, e continua respondendo durante as pausas curtas de impacto.
 - **Botão II** no canto para pausar; o jogo também pausa sozinho se você sair do app.
 - Texto e botões maiores, imagem nítida na resolução real da tela.
 - **Instale na tela inicial** (Safari: Compartilhar → *Adicionar à Tela de Início*; Chrome:

@@ -12,7 +12,7 @@
   // and detecting a partner that went quiet. Game-state snapshots live in
   // ns.coopSync (added with the gameplay sync).
 
-  const PROTO = 1;            // wire protocol version: phones on different releases don't pair
+  const PROTO = 2;            // wire protocol version: phones on different releases don't pair
   const LOST_AFTER = 4;       // seconds of silence before "connection lost"
   const SEAT_GRACE = 15;      // a silent guest keeps its seat this long before another id may take it
   const HELLO_EVERY = 1.5;    // guest re-sends hello until welcomed...
