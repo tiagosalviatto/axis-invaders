@@ -1,6 +1,65 @@
-# Axis NFC Bridge
+# Axis Invaders (app Android)
 
-App Android mínimo que faz o celular se passar por uma tag NFC (Type 4, via HCE) com o link da sala do modo dupla, para o iPhone abrir o convite ao encostar. **Testado e funcionando** (Android → iPhone, dez/2026); veja o resultado no fim deste arquivo.
+O app Android **do jogo**: uma WebView em tela cheia com o jogo publicado
+(`https://tiagosalviatto.github.io/axis-invaders/`) e, embutida, a emulação de tag NFC
+(Host Card Emulation, Type 4) que entrega o convite da sala do modo dupla. Quem cria a sala
+não sai do jogo: na tela de pareamento, o outro celular (iPhone ou Android) encosta na
+traseira deste e abre o convite.
+
+Pacote `com.axisinvaders.nfcbridge` (o mesmo do protótipo "Axis NFC" 0.1, então instala
+por cima dele, com a mesma chave). Versão atual: **0.2** (versionCode 2).
+
+**Baixar no celular:** https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk
+
+## O que o app faz
+
+- **Tela cheia imersiva**, só em retrato, fundo preto, tela sempre ligada. As barras do
+  sistema somem (aparecem por um instante ao deslizar da borda). O jogo fica fora do recorte
+  da câmera.
+- **Só o jogo abre dentro do app:** qualquer endereço fora de
+  `https://tiagosalviatto.github.io/axis-invaders/...` vai para o navegador do sistema
+  (só `http`/`https`; outros esquemas são bloqueados). Downloads (ex.: o próprio APK) também
+  vão para o navegador.
+- **Voltar:** no menu principal fecha o app; em qualquer outra tela vira o "voltar" do jogo
+  (`AxisInvaders.input.trigger('back')`).
+- **Sem internet:** mostra "Sem conexão com o jogo. Toque para tentar de novo."
+- **Se o processo da WebView morrer**, o app cria outra e recarrega o jogo (sem fechar).
+- **NFC (convite ativo):** o app só emula a tag enquanto existe um *convite ativo*, que o
+  jogo define pela ponte `AxisNative.setInvite` (veja abaixo). Sem convite ativo, a tag
+  responde `6A 82` ao SELECT do app NDEF e o outro celular não lê nada.
+  - O convite é apagado quando o app sai da tela (`onStop`: outro app, tela bloqueada,
+    botão home) e ao abrir o app. O jogo o envia de novo a cada segundo enquanto a tela de
+    pareamento está visível.
+  - Com o jogo na frente, o app é o serviço NFC preferido e, no Android 15+, o leitor NFC
+    deste celular fica pausado (só escuta como tag), como no protótipo que funcionou.
+  - O app não mostra avisos de NFC: o jogo pergunta o estado (`nfcState()`) e mostra.
+
+## Ponte JavaScript `window.AxisNative`
+
+Existe só dentro do app (no navegador, `window.AxisNative` é `undefined`). Está disponível
+desde o carregamento da página. Todos os métodos são síncronos e devolvem **string**.
+
+| Método | Retorno | O que faz |
+|---|---|---|
+| `setInvite(url)` | `"ok"` ou `"error:<motivo>"` | Valida `url` (regras abaixo) e a torna o convite ativo. Idempotente: pode ser chamado a cada segundo. Devolve erro também se o app não estiver na tela. |
+| `clearInvite()` | `"ok"` | Apaga o convite ativo. |
+| `nfcState()` | `"none"`, `"nohce"`, `"off"` ou `"on"` | `none`: sem NFC; `nohce`: NFC sem emulação de cartão; `off`: NFC desligado; `on`: pronto. |
+| `openNfcSettings()` | `"ok"` | Abre os ajustes de NFC (ou de rede sem fio, se não houver). |
+| `version()` | ex.: `"0.2"` | `versionName` do app. |
+
+O user agent da WebView termina com ` AxisInvadersApp/<versão>`.
+
+**Regras do convite** (`UrlRules`, testado em `test/UrlRulesTest.java`):
+
+- `https://tiagosalviatto.github.io/axis-invaders/?room=XXXXXX` (o jogo publicado);
+- `http://` ou `https://` em `localhost`, `127.0.0.1`, `*.local` ou IP da rede local
+  (`10.x`, `172.16-31.x`, `192.168.x`), qualquer porta, só na página do jogo (`/`,
+  `/index.html` ou `/axis-invaders/`).
+
+Nos dois casos, `room` aparece uma vez só, com 6 caracteres de
+`ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Nome de parâmetro com `%`, `#`, espaço no meio, acento ou
+caractere invisível fazem recusar. `HTTPS://` vira `https://`. Uma URL recusada não
+substitui o convite atual.
 
 ## O que instalar
 
@@ -43,8 +102,11 @@ Dentro de `android-nfc-bridge\`:
 
 **Opção 0, sem cabo e sem compilar:** no Chrome do Android, abrir
 https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk
-e instalar (permitir "instalar apps desconhecidos" para o Chrome). É uma cópia de
-`build\axis-nfc-bridge.apk` versionada em `apk/`: ao mudar o app, recompile e copie de novo.
+e instalar (permitir "instalar apps desconhecidos" para o Chrome). Quem já tem o "Axis NFC"
+0.1 recebe como atualização (o ícone passa a se chamar "Axis Invaders"). É uma cópia de
+`build\axis-nfc-bridge.apk` versionada em `apk/`: ao mudar o app, suba o `versionCode` no
+`AndroidManifest.xml`, recompile, copie de novo e confira com
+`apksigner verify apk\axis-nfc-bridge.apk`.
 
 **Opção A, cabo USB:** Ajustes → Sobre o telefone → tocar 7 vezes em "Número da versão" → Opções do desenvolvedor → ligar "Depuração USB". Conectar o cabo, aceitar a chave no celular e:
 
@@ -54,43 +116,21 @@ e instalar (permitir "instalar apps desconhecidos" para o Chrome). É uma cópia
 
 **Opção B, sem cabo:** copiar o APK para o celular, abrir pelo gerenciador de arquivos e permitir "instalar apps desconhecidos" para esse app.
 
-## Como abrir com a URL de uma sala
-
-O app só aceita (pelo link ou colando) URLs de sala do jogo. Qualquer página pode abrir `axisnfc://`, então sem essa lista um site qualquer trocaria o link que o Android entrega:
-
-- `https://tiagosalviatto.github.io/axis-invaders/?room=XXXXXX` (o jogo publicado);
-- `http://` ou `https://` em `localhost`, `127.0.0.1`, `*.local` ou IP da rede local (`10.x`, `172.16-31.x`, `192.168.x`), qualquer porta, mas só na página do jogo (`/`, `/index.html` ou `/axis-invaders/`). Ex.: `http://192.168.6.117:8123/?room=K7XQ2M`. Outras páginas da rede (como a de administração do roteador) são recusadas.
-
-Nos dois casos, `room` tem que aparecer uma vez só e ter exatamente 6 caracteres de `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Nome de parâmetro com `%` é recusado (o navegador decodifica `r%6Fom` como `room`, e o iPhone entraria numa sala diferente da que o app mostra). Espaços nas pontas são ignorados; espaço no meio, tab, acento, caractere invisível ou `#` fazem recusar. `HTTPS://` vira `https://`. URL recusada não substitui a atual: o motivo aparece em vermelho na tela.
-
-- **Agora:** abrir o app "Axis NFC", colar a URL no campo e tocar em **Usar esta URL**. Sem nada salvo (ou se o salvo não passar nas regras acima), ele usa `https://tiagosalviatto.github.io/axis-invaders/?room=TEST01`.
-- **Pelo jogo** (Chrome no Android): na tela de pareamento, **ENVIAR PELO APP NFC**. O botão
-  abre `axisnfc://share?url=<link da sala>`; se o app não estiver instalado, nada acontece
-  (de propósito: `intent://` levaria para a Play Store e derrubaria a sala).
-
-- **Testar o link sem o jogo:**
-
-  ```powershell
-  adb shell "am start -a android.intent.action.VIEW -d 'axisnfc://share?url=https%3A%2F%2Ftiagosalviatto.github.io%2Faxis-invaders%2F%3Froom%3DK7XQ2M'"
-  # Jogo rodando no PC, na rede local:
-  adb shell "am start -a android.intent.action.VIEW -d 'axisnfc://share?url=http%3A%2F%2F192.168.6.117%3A8123%2F%3Froom%3DK7XQ2M'"
-  ```
-
-  (Na rede local o iPhone precisa estar no mesmo Wi-Fi do PC; `localhost` no iPhone aponta para o próprio iPhone.)
-
 ## Checklist do teste
 
 Preparação:
 
-1. **Android:** NFC ligado, app "Axis NFC" aberto, tela ligada e desbloqueada. A linha de status começa com **"Pronto"** (ligar o NFC pelos atalhos rápidos com o app aberto também atualiza a tela). Anote a linha "Aparelho".
-2. **iPhone XS ou mais novo:** desbloqueado, tela ligada (a tela inicial serve), fora da Wallet/Apple Pay, câmera fechada, sem modo avião, nenhum app usando NFC.
-3. (Opcional) No PC, com o Android no cabo: `adb logcat -s AxisHCE`.
+1. **Android (quem cria a sala):** NFC ligado, app "Axis Invaders" aberto, tela ligada e desbloqueada.
+2. No jogo, criar a sala do modo dupla e ficar na **tela de pareamento** (é ela que mantém o convite ativo).
+3. **iPhone XS ou mais novo:** desbloqueado, tela ligada (a tela inicial serve), fora da Wallet/Apple Pay, câmera fechada, sem modo avião, nenhum app usando NFC.
+4. (Opcional) No PC, com o Android no cabo: `adb logcat -s AxisHCE`. Ao entrar na tela de pareamento aparece `active invite: https://...?room=XXXXXX`.
 
 Teste:
 
-4. Encoste o **topo da traseira do iPhone** (onde fica a antena NFC) no **meio da traseira do Android**. Fiquem parados por uns 2 s. Se nada acontecer, deslize devagar alguns centímetros para cima e para baixo, porque a antena do Android muda de lugar conforme o modelo.
-5. **Esperado:** aparece no iPhone um banner de NFC com o site (`tiagosalviatto.github.io`, abrir no Safari). Tocar nele abre a URL da sala no Safari.
-6. Repita 3 vezes e anote quantas deram certo.
+5. Encoste o **topo da traseira do iPhone** (onde fica a antena NFC) no **meio da traseira do Android**. Fiquem parados por uns 2 s. Se nada acontecer, deslize devagar alguns centímetros para cima e para baixo, porque a antena do Android muda de lugar conforme o modelo.
+6. **Esperado:** aparece no iPhone um banner de NFC com o site (`tiagosalviatto.github.io`, abrir no Safari). Tocar nele abre o convite da sala.
+7. Repita 3 vezes e anote quantas deram certo.
+8. **Sem convite:** saia da tela de pareamento (ou mande o app para segundo plano) e encoste de novo. **Esperado:** nada no iPhone; no log, `6A 82` como resposta ao SELECT.
 
 Se o banner não aparecer:
 
@@ -111,16 +151,18 @@ Se o banner não aparecer:
 
   - **Nenhuma linha `<-`:** o iPhone nem falou com o app. Ou ele não procura esse tipo de tag em segundo plano, ou o Android não respondeu.
   - **Leitura completa e nada no iPhone:** a tag foi lida e o iOS decidiu não mostrar. É limitação do iOS, não do app.
-  - **Termina em `6A 82`, `69 86` ou `6D 00`:** bug no app. Guarde o log.
+  - **Só `<- 00 A4 04 00 ...` e `-> 6A 82`:** não há convite ativo (o jogo não está na tela de pareamento, ou o app saiu da tela). No log deve aparecer `active invite: ...` antes do toque.
+  - **Termina em `69 86` ou `6D 00`, ou em `6A 82` com convite ativo:** bug no app. Guarde o log.
   - **`69 82`:** o leitor tentou gravar na tag (UPDATE BINARY). É esperado: a tag é só leitura.
 - **(b) Ler pelo iPhone de forma explícita:** Ajustes → Central de Controle → adicionar o "Leitor de Tags NFC" (NFC Tag Reader). Abra a Central de Controle, toque no ícone e encoste. Outra opção é Atalhos → Automação → NFC → Escanear. Esse escaneamento só prova que o iPhone detecta o Android, não que lê a URL. E a automação não vai disparar depois, porque o Android usa um ID aleatório a cada toque.
 - **(c) Confirmar a tag com outro Android:** instale o **NXP TagInfo** no segundo Android, abra o app e encoste os dois celulares de costas. **Esperado:** ISO 14443-4 / NFC Forum Type 4, com um registro NDEF URI que traz a URL da sala. Se o TagInfo lê e o iPhone não, o problema está do lado do iOS.
 
 ## Resultado do teste
 
-**2026-12-10: funcionou.** Com o app aberto no Android (via **ENVIAR PELO APP NFC** no jogo
+**2026-12-10: funcionou** (protótipo 0.1, app separado do jogo). Com o app aberto no Android (via **ENVIAR PELO APP NFC** no jogo
 publicado), o iPhone encostado abriu o convite da sala no Safari e a partida em dupla começou.
 
-Ainda a registrar, para futuros testes: modelo do Android e a linha "Aparelho" do app, modelo
+Ainda a registrar, para futuros testes: modelo e versão do Android, modelo
 e versão do iOS do iPhone, se o aviso apareceu sozinho ou só pelo leitor da Central de
-Controle, e quantos acertos em 3 tentativas.
+Controle, e quantos acertos em 3 tentativas. A versão 0.2 (jogo dentro do app) ainda não foi
+testada num celular.

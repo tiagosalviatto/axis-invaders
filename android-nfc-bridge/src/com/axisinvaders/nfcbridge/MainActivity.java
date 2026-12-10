@@ -8,45 +8,78 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
-import android.graphics.Typeface;
+import android.graphics.Color;
 import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.cardemulation.CardEmulation;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
-import android.text.InputType;
 import android.util.Log;
-import android.util.TypedValue;
+import android.view.DisplayCutout;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.widget.Toast;
+import android.webkit.DownloadListener;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 /**
- * One screen, built in code: shows the URL being emulated, lets the user paste
- * another one, and receives axisnfc://share?url=... from Chrome. Both paths
- * go through UrlRules; a refused URL never replaces the current one.
+ * The game app: a full-screen WebView with the published game, plus the NFC
+ * invite. The game talks to the app through window.AxisNative (see
+ * {@link AxisNative}); NdefHceService serves whatever invite is active.
+ *
+ * Only the game's own pages load in the WebView (everything else goes to the
+ * system browser), so only the game can reach window.AxisNative.
  */
 public class MainActivity extends Activity {
 
     private static final String TAG = NdefHceService.TAG;
-    private static final int COLOR_ERROR = 0xFFD32F2F;
 
+    static final String GAME_URL = "https://tiagosalviatto.github.io/axis-invaders/";
+    private static final String GAME_HOST = "tiagosalviatto.github.io";
+    private static final String GAME_PATH = "/axis-invaders/";
+
+    /** Returns "exit" on the main menu (or before the game is up), otherwise presses the game's back. */
+    private static final String BACK_JS = "(function(){var A=window.AxisInvaders;"
+            + "if(!A||!A.game||A.game.state==='menu')return 'exit';"
+            + "A.input.trigger('back');return 'ok';})()";
+
+    /** Shown when the game page cannot load (offline). Tapping reloads the game. */
+    private static final String OFFLINE_HTML = "<!DOCTYPE html><html><head>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "<style>html,body{margin:0;height:100%;background:#000;color:#fff;"
+            + "font:18px sans-serif;display:flex;align-items:center;justify-content:center;"
+            + "text-align:center}a{color:#7cf;display:block;padding:24px}</style></head><body>"
+            + "<a href='" + GAME_URL + "'>Sem conexão com o jogo.<br><br>Toque para tentar de novo.</a>"
+            + "</body></html>";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    /** Guards {@link #onScreen} + the stored invite, so a late setInvite cannot undo onStop's clear. */
+    private final Object inviteLock = new Object();
+
+    private FrameLayout root;
+    private WebView webView;
     private NfcAdapter nfc;
-    private TextView urlView;
-    private TextView noticeView;
-    private ColorStateList noticeDefaultColors;
-    private TextView statusView;
-    private EditText input;
-    private String preferredServiceNote = "";
-    private String discoveryNote = "";
+    private String versionName = "";
     private boolean nfcReceiverRegistered;
+    private boolean mainFrameFailed;
+    /** Between onResume and onPause (a WebView rebuilt meanwhile must start paused). */
+    private boolean resumed;
+    /** Between onStart and onStop: only then may the game set an invite. */
+    private boolean onScreen;
 
     /**
      * Turning NFC on from Quick Settings does not pause this activity, so
@@ -59,42 +92,87 @@ public class MainActivity extends Activity {
             Log.d(TAG, "NFC adapter state: " + state);
             if (state == NfcAdapter.STATE_ON) {
                 setUpNfc(); // setUpNfc skipped the reader pause while NFC was off: ask now
-            } else if (state == NfcAdapter.STATE_OFF && Build.VERSION.SDK_INT >= 35) {
-                discoveryNote = "NFC desligado (pauso quando o NFC ligar)";
             }
-            refreshUi();
         }
     };
+
+    // ------------------------------------------------------------ lifecycle ---
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // Left over from a crash or from the 0.1 spike: never serve it.
+        NdefHceService.clearActiveInvite(this);
+
         nfc = NfcAdapter.getDefaultAdapter(this);
-        setContentView(buildUi());
-        // A recreated activity (rotation, process restart) must not re-apply an old link.
-        if (savedInstanceState == null) {
-            handleIntent(getIntent());
+        try {
+            versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            Log.w(TAG, "own package not found", e);
         }
+
+        Window window = getWindow();
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Draw beside the camera cutout too; the root pads the WebView out of it.
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(lp);
+        }
+
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                // System bars are hidden; only keep the game clear of the camera cutout.
+                int left = 0, top = 0, right = 0, bottom = 0;
+                if (Build.VERSION.SDK_INT >= 28) {
+                    DisplayCutout cutout = insets.getDisplayCutout();
+                    if (cutout != null) {
+                        left = cutout.getSafeInsetLeft();
+                        top = cutout.getSafeInsetTop();
+                        right = cutout.getSafeInsetRight();
+                        bottom = cutout.getSafeInsetBottom();
+                    }
+                }
+                v.setPadding(left, top, right, bottom);
+                return insets;
+            }
+        });
+        setContentView(root);
+        enterImmersive();
+
+        createWebView();
+        webView.loadUrl(GAME_URL);
     }
 
     @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleIntent(intent);
+    protected void onStart() {
+        super.onStart();
+        synchronized (inviteLock) {
+            onScreen = true;
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        enterImmersive();
+        if (webView != null) {
+            webView.onResume();
+        }
         registerNfcStateReceiver();
         setUpNfc();
-        refreshUi();
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
+        if (webView != null) {
+            webView.onPause();
+        }
         unregisterNfcStateReceiver();
         if (nfc != null) {
             if (Build.VERSION.SDK_INT >= 35) {
@@ -113,45 +191,240 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
+    @Override
+    protected void onStop() {
+        // The game is not on screen: stop offering the room. It sends the invite
+        // again (every second) once its pairing screen is visible.
+        synchronized (inviteLock) {
+            onScreen = false;
+            NdefHceService.clearActiveInvite(this);
+        }
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        destroyWebView();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            enterImmersive(); // pre-30 flags can be lost after dialogs / the keyboard
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView == null || mainFrameFailed) {
+            finish();
+            return;
+        }
+        webView.evaluateJavascript(BACK_JS, new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                // value is JSON: "\"exit\"" / "\"ok\""
+                if ("\"exit\"".equals(value)) {
+                    finish();
+                }
+            }
+        });
+    }
+
+    // -------------------------------------------------------------- WebView ---
+
+    private void createWebView() {
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.BLACK);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setUserAgentString(s.getUserAgentString() + " AxisInvadersApp/" + versionName);
+
+        // Added before the first load, so the game's scripts see it at startup.
+        webView.addJavascriptInterface(new AxisNative(), "AxisNative");
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebViewClient(new GameClient());
+        webView.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                    String mimetype, long contentLength) {
+                // e.g. the game's "download the app" button: the browser handles the APK.
+                openExternally(url);
+            }
+        });
+
+        root.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void destroyWebView() {
+        if (webView == null) {
+            return;
+        }
+        WebView old = webView;
+        webView = null;
+        root.removeView(old);
+        old.destroy();
+    }
+
+    /** https://tiagosalviatto.github.io/axis-invaders/... (no other host, scheme or port). */
+    static boolean isGameUrl(Uri uri) {
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) {
+            return false;
+        }
+        if (!GAME_HOST.equalsIgnoreCase(uri.getHost()) || uri.getPort() != -1 || uri.getUserInfo() != null) {
+            return false;
+        }
+        String path = uri.getPath();
+        return path != null && (path.startsWith(GAME_PATH) || path.equals("/axis-invaders"));
+    }
+
+    private void openExternally(String url) {
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+            Log.w(TAG, "blocked link with scheme " + scheme + ": " + url);
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "no app to open " + url, e);
+        }
+    }
+
+    private class GameClient extends WebViewClient {
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            if (isGameUrl(uri)) {
+                return false; // load it here
+            }
+            if (request.isForMainFrame()) {
+                openExternally(uri.toString());
+            } else {
+                Log.w(TAG, "blocked frame navigation to " + uri);
+            }
+            return true;
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            if (isGameUrl(Uri.parse(url))) {
+                mainFrameFailed = false;
+            }
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (!request.isForMainFrame()) {
+                return;
+            }
+            Log.w(TAG, "game failed to load: " + error.getErrorCode() + " " + error.getDescription());
+            mainFrameFailed = true;
+            view.loadDataWithBaseURL(null, OFFLINE_HTML, "text/html", "utf-8", null);
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            Log.e(TAG, "WebView renderer gone (crashed=" + detail.didCrash() + "): reloading the game");
+            if (view != webView) {
+                return true; // an old WebView we already replaced
+            }
+            // This WebView is unusable now: replace it, or the app would crash.
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    destroyWebView();
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    NdefHceService.clearActiveInvite(MainActivity.this);
+                    createWebView();
+                    if (!resumed) {
+                        webView.onPause();
+                    }
+                    webView.loadUrl(GAME_URL);
+                }
+            });
+            return true;
+        }
+    }
+
+    // ----------------------------------------------------------- immersive ---
+
+    private void enterImmersive() {
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            window.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN);
+        }
+    }
+
+    // ----------------------------------------------------------------- NFC ---
+
     /**
      * Preferred HCE service + (Android 15+) reader pause. Runs in onResume and
-     * again when NFC is switched on while this screen is open.
+     * again when NFC is switched on while the game is open.
      */
     private void setUpNfc() {
-        preferredServiceNote = "";
-        discoveryNote = "";
         if (nfc == null) {
             return;
         }
         try {
             boolean ok = CardEmulation.getInstance(nfc)
                     .setPreferredService(this, new ComponentName(this, NdefHceService.class));
-            preferredServiceNote = ok ? "sim" : "não (o sistema recusou)";
+            Log.d(TAG, "preferred service: " + ok);
         } catch (Exception e) {
-            preferredServiceNote = "não (" + e.getClass().getSimpleName() + ")";
             Log.w(TAG, "setPreferredService failed", e);
         }
 
         if (Build.VERSION.SDK_INT >= 35) {
-            // Android 15+ (API 35) only: stop this phone from polling as a
-            // reader while this screen is open, so it only acts as a tag for
-            // the iPhone. Listening (card emulation) keeps the default setup.
+            // Android 15+ (API 35) only: stop this phone from polling as a reader
+            // while the game is open, so it only acts as a tag for the other phone.
+            // Listening (card emulation) keeps the default setup.
             if (!nfc.isEnabled()) {
-                discoveryNote = "NFC desligado (pauso quando o NFC ligar)";
+                Log.d(TAG, "NFC off: reader pause waits for it to turn on");
             } else {
                 try {
                     nfc.setDiscoveryTechnology(this,
                             NfcAdapter.FLAG_READER_DISABLE, NfcAdapter.FLAG_LISTEN_KEEP);
-                    discoveryNote = "pausado enquanto esta tela está aberta";
+                    Log.d(TAG, "reader paused while the game is open");
                 } catch (Exception e) {
-                    discoveryNote = "não consegui pausar (" + e.getClass().getSimpleName() + ")";
                     Log.w(TAG, "setDiscoveryTechnology failed", e);
                 }
             }
-        } else {
-            discoveryNote = "continua ativo (pausar exige Android 15+)";
         }
-        Log.d(TAG, "NFC set up: preferred=" + preferredServiceNote + ", reader=" + discoveryNote);
     }
 
     private void registerNfcStateReceiver() {
@@ -187,141 +460,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Accepts axisnfc://share?url=<url-encoded room URL>, if UrlRules allows it. */
-    private void handleIntent(Intent intent) {
-        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
-            return; // reopened from "recents": the old link must not overwrite a newer URL
-        }
-        Uri data = intent.getData();
-        if (data == null || !data.isHierarchical() || !"axisnfc".equals(data.getScheme())) {
-            return;
-        }
-        String url = data.getQueryParameter("url");
-        Log.d(TAG, "link received: " + data + " -> url=" + url);
-        if (url == null) {
-            showRejected("Link recusado: falta o parâmetro url. A URL atual continua valendo.");
-            return;
-        }
-        UrlRules.Result rules = UrlRules.check(url);
-        if (!rules.ok()) {
-            Log.w(TAG, "link refused: " + rules.error);
-            showRejected("Link recusado: " + rules.error + " A URL atual continua valendo.");
-            return;
-        }
-        NdefHceService.saveUrl(this, rules.url);
-        showNotice("URL da sala recebida pelo link.");
-        toast("URL da sala recebida"); // onResume runs next and refreshes the screen
-    }
-
-    private void onUseUrlClicked() {
-        UrlRules.Result rules = UrlRules.check(input.getText().toString());
-        if (!rules.ok()) {
-            showRejected("URL recusada: " + rules.error);
-            return;
-        }
-        NdefHceService.saveUrl(this, rules.url);
-        input.setText("");
-        showNotice("URL salva.");
-        refreshUi();
-        toast("URL salva");
-    }
-
-    private void showNotice(String message) {
-        noticeView.setTextColor(noticeDefaultColors);
-        noticeView.setText(message);
-        noticeView.setVisibility(View.VISIBLE);
-    }
-
-    private void showRejected(String message) {
-        noticeView.setTextColor(COLOR_ERROR);
-        noticeView.setText(message);
-        noticeView.setVisibility(View.VISIBLE);
-        toast("URL recusada: veja o motivo na tela");
-    }
-
-    private void refreshUi() {
-        urlView.setText(NdefHceService.loadUrl(this));
-        statusView.setText(statusText());
-    }
-
-    private String statusText() {
-        StringBuilder sb = new StringBuilder();
-        if (nfc == null) {
-            sb.append("ERRO: este celular não tem NFC.");
-        } else if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) {
-            sb.append("ERRO: este celular não suporta HCE (emulação de cartão NFC).");
-        } else if (!nfc.isEnabled()) {
-            sb.append("NFC DESLIGADO: ligue o NFC (botão abaixo ou atalhos rápidos).");
-        } else {
-            sb.append("Pronto: NFC ligado e HCE disponível.");
-        }
-        if (nfc != null) {
-            sb.append("\nServiço preferido: ").append(preferredServiceNote);
-            sb.append("\nLeitor NFC deste celular: ").append(discoveryNote);
-        }
-        sb.append("\nAparelho: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append(", Android ").append(Build.VERSION.RELEASE)
-                .append(" (API ").append(Build.VERSION.SDK_INT).append(')');
-        return sb.toString();
-    }
-
-    private View buildUi() {
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        column.setPadding(pad, pad, pad, pad);
-
-        addView(column, text("URL que o iPhone vai abrir:", 14), 0);
-
-        urlView = text("", 22);
-        urlView.setTypeface(Typeface.DEFAULT_BOLD);
-        urlView.setTextIsSelectable(true);
-        addView(column, urlView, 4);
-
-        noticeView = text("", 15);
-        noticeDefaultColors = noticeView.getTextColors();
-        noticeView.setVisibility(View.GONE);
-        addView(column, noticeView, 8);
-
-        addView(column, text("Aproxime o iPhone das costas deste celular (tela ligada)", 18), 24);
-
-        statusView = text("", 15);
-        addView(column, statusView, 16);
-
-        input = new EditText(this);
-        input.setHint("Cole aqui a URL da sala (...?room=XXXXXX)");
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        addView(column, input, 32);
-
-        Button useButton = new Button(this);
-        useButton.setText("Usar esta URL");
-        useButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                onUseUrlClicked();
-            }
-        });
-        addView(column, useButton, 8);
-
-        Button nfcSettingsButton = new Button(this);
-        nfcSettingsButton.setText("Abrir ajustes de NFC");
-        nfcSettingsButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openNfcSettings();
-            }
-        });
-        addView(column, nfcSettingsButton, 24);
-
-        ScrollView scroll = new ScrollView(this);
-        // targetSdk 35 draws edge-to-edge on Android 15: keep content clear of the system bars.
-        scroll.setFitsSystemWindows(true);
-        scroll.addView(column);
-        return scroll;
-    }
-
-    private void openNfcSettings() {
+    private void openNfcSettingsOnUi() {
         try {
             startActivity(new Intent(Settings.ACTION_NFC_SETTINGS));
             return;
@@ -332,30 +471,73 @@ public class MainActivity extends Activity {
             startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
         } catch (ActivityNotFoundException e) {
             Log.w(TAG, "no wireless settings screen either", e);
-            toast("Não achei os ajustes de NFC: abra Configurações e procure por NFC.");
         }
     }
 
-    private TextView text(String value, int sizeSp) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
-        return view;
-    }
+    // ------------------------------------------------------------ bridge ---
 
-    private void addView(LinearLayout parent, View child, int topMarginDp) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(topMarginDp);
-        parent.addView(child, params);
-    }
+    /**
+     * window.AxisNative. Called on a WebView binder thread, not the main thread:
+     * UI work is posted to the main thread. Every method returns a String.
+     */
+    final class AxisNative {
 
-    private int dp(int value) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
-    }
+        /** Validates with UrlRules and makes it the active invite: "ok" or "error:<reason>". */
+        @JavascriptInterface
+        public String setInvite(String url) {
+            UrlRules.Result rules = UrlRules.check(url);
+            if (!rules.ok()) {
+                Log.w(TAG, "setInvite refused: " + rules.error);
+                return "error:" + rules.error;
+            }
+            synchronized (inviteLock) {
+                if (!onScreen) {
+                    return "error:o jogo não está na tela.";
+                }
+                NdefHceService.saveActiveInvite(MainActivity.this, rules.url);
+            }
+            return "ok";
+        }
 
-    private void toast(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        @JavascriptInterface
+        public String clearInvite() {
+            synchronized (inviteLock) {
+                NdefHceService.clearActiveInvite(MainActivity.this);
+            }
+            return "ok";
+        }
+
+        /** "none" (no NFC), "nohce" (no card emulation), "off" or "on". */
+        @JavascriptInterface
+        public String nfcState() {
+            if (nfc == null) {
+                return "none";
+            }
+            if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)) {
+                return "nohce";
+            }
+            try {
+                return nfc.isEnabled() ? "on" : "off";
+            } catch (RuntimeException e) {
+                Log.w(TAG, "isEnabled failed", e);
+                return "off";
+            }
+        }
+
+        @JavascriptInterface
+        public String openNfcSettings() {
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    openNfcSettingsOnUi();
+                }
+            });
+            return "ok";
+        }
+
+        @JavascriptInterface
+        public String version() {
+            return versionName == null ? "" : versionName;
+        }
     }
 }

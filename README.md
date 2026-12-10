@@ -77,34 +77,38 @@ O jogo detecta o celular e se adapta:
 Dois jogadores, cada um no seu celular, na mesma partida: mesmos inimigos, mesmo chefe,
 pontuação do time.
 
-1. **Quem cria a sala** (o anfitrião, de preferência Android + Chrome): menu →
-   **2 JOGADORES** → nome. A tela **MODO DUPLA** mostra o código da sala, um QR code e, no
-   Android, o botão **ENVIAR PELO APP NFC**.
-2. **Quem entra** (iPhone ou qualquer celular) recebe o convite:
-   - **encostando os celulares (NFC)** — ver abaixo; ou
+1. **Quem cria a sala** (o anfitrião): no **app Axis Invaders para Android** (ver abaixo) ou
+   no navegador, menu → **2 JOGADORES** → nome. A tela **MODO DUPLA** mostra o código da sala
+   e um QR code; no app, ela também pede para **encostar o outro celular**.
+2. **Quem entra** (iPhone ou Android, pelo navegador — sem instalar nada) recebe o convite:
+   - **encostando o celular nas costas do anfitrião (NFC)**, quando o anfitrião usa o app; ou
    - **pelo QR code:** aponta a câmera para a tela do anfitrião e toca no link.
 3. O convidado toca em **ENTRAR** e informa o nome; os dois escolhem a nave e tocam em
-   **PRONTO**. A partida começa nos dois celulares ao mesmo tempo.
+   **PRONTO**. A partida começa nos dois celulares ao mesmo tempo. No navegador, o primeiro
+   toque coloca o jogo em **tela cheia** (Android) e a tela não apaga durante a partida.
 
-### Convite por NFC: encostar o Android no iPhone
+### App Axis Invaders para Android (convite por NFC)
 
-Testado e funcionando com Android → iPhone. Uma página web não consegue fazer o Android
-"virar" uma etiqueta NFC, então quem faz isso é um app pequeno, o **Axis NFC**
-([`android-nfc-bridge/`](android-nfc-bridge/)), instalado uma única vez:
+Uma página web não consegue fazer o celular "virar" uma etiqueta NFC; o app consegue. Ele é o
+próprio jogo (o mesmo do site, em tela cheia) com o convite por NFC embutido — testado e
+funcionando com Android → iPhone.
 
-1. No Chrome do Android, abra
-   [o APK do Axis NFC](https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk),
+1. **Instalar uma vez:** no Chrome do Android, abra
+   [o APK](https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk),
    toque em *Baixar mesmo assim* e instale (permita "instalar apps desconhecidos" para o
-   Chrome). Deixe o **NFC ligado**.
-2. Na tela MODO DUPLA, toque em **ENVIAR PELO APP NFC**: abre o Axis NFC com o link da sala.
-3. Com o iPhone desbloqueado, encoste **costas com costas** — o topo da traseira do iPhone no
-   meio da traseira do Android — por uns 2 segundos. O iPhone mostra um aviso de NFC; tocar
-   nele abre o convite no Safari.
-4. No Android, **volte para o Chrome**: a escolha de nave já está esperando.
+   Chrome). Deixe o **NFC ligado**. Quem tinha o app "Axis NFC" recebe esta versão por cima.
+2. **Convidar:** abra o app → **2 JOGADORES** → nome. Com a tela MODO DUPLA aberta, o outro
+   celular (desbloqueado) encosta **costas com costas** por uns 2 segundos: aparece um aviso de
+   NFC e, tocando nele, o convite abre no navegador. O app não sai da tela: a escolha de nave
+   aparece sozinha quando o convidado entra.
 
-Se o aviso não aparecer, mexa o iPhone alguns centímetros (a antena muda conforme o modelo do
-Android) ou use o QR code. Passo a passo completo, com o que conferir durante a partida:
-[`TESTE-DUPLA.md`](TESTE-DUPLA.md).
+Se o NFC estiver desligado, a própria tela oferece **LIGAR NFC**. Se o aviso não aparecer, mexa
+o celular alguns centímetros (a antena muda conforme o modelo) ou use o QR code. No navegador
+do Android, a tela MODO DUPLA mostra **BAIXAR APP** em vez do convite por NFC. Um iPhone não
+consegue convidar por NFC (a Apple não permite que apps comuns emulem etiquetas): quem convida
+pelo iPhone usa o QR.
+
+Passo a passo completo, com o que conferir durante a partida: [`TESTE-DUPLA.md`](TESTE-DUPLA.md).
 
 ### Regras e comportamento
 
@@ -183,7 +187,10 @@ sem isso, celulares podem misturar arquivos velhos e novos.
 - Tudo num único namespace `window.AxisInvaders`, carregado por `<script>` em ordem.
 - Modo dupla: `net.js` (cliente mínimo do Supabase Realtime, protocolo Phoenix sobre
   WebSocket), `coop.js` (sala, pareamento, telas sincronizadas), `coopSync.js` (snapshots do
-  anfitrião e nave local do convidado), `qr.js` + `vendor/qrcode.js` (qrcode-generator, MIT).
-- App **Axis NFC** (`android-nfc-bridge/`): Java puro, sem Gradle; emula uma etiqueta NFC
-  Forum Type 4 por *Host Card Emulation* com o link da sala. Compilação, testes e instalação
-  no [README do app](android-nfc-bridge/README.md).
+  anfitrião e nave local do convidado), `qr.js` + `vendor/qrcode.js` (qrcode-generator, MIT),
+  `native.js` (ponte com o app Android), `immersive.js` (tela cheia + tela acordada no navegador).
+- App **Axis Invaders para Android** (`android-nfc-bridge/`): Java puro, sem Gradle; o jogo do
+  site num WebView em tela cheia, com uma ponte JavaScript (`window.AxisNative`) e uma
+  etiqueta NFC Forum Type 4 emulada por *Host Card Emulation* que carrega o link da sala só
+  enquanto a tela MODO DUPLA está aberta. Compilação, testes e instalação no
+  [README do app](android-nfc-bridge/README.md).

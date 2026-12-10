@@ -8,43 +8,41 @@ Tudo pelo site publicado: **https://tiagosalviatto.github.io/axis-invaders/**
 
 ---
 
-## 1. Conectar pelo NFC de dentro do jogo (encostar o Android no iPhone)
+## 1. Convidar encostando os celulares (app Axis Invaders no Android)
 
-### Uma vez só: instalar o app "Axis NFC" no Android
+### Uma vez só: instalar o app no Android de quem convida
 
-O jogo é uma página web, e uma página não consegue fazer o Android "virar" uma etiqueta NFC.
-Quem faz isso é um app pequeno, instalado uma única vez:
+O app é o próprio jogo, em tela cheia, com o convite por NFC embutido. Quem já tinha o app
+"Axis NFC" instala esta versão por cima.
 
 1. No **Chrome do Android**, abra:
    **https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk**
 2. O Chrome avisa que o arquivo pode ser perigoso: toque em **Baixar mesmo assim**.
 3. Abra o download. Se o Android pedir, permita **"Instalar apps desconhecidos"** para o Chrome
-   e toque em **Instalar**. (O Play Protect pode avisar que o app é desconhecido: toque em
-   *Instalar mesmo assim*. É um app de teste, sem loja.)
-4. Confirme que o **NFC está ligado** (Configurações → Dispositivos conectados → NFC).
+   e toque em **Instalar** (se o Play Protect avisar, *Instalar mesmo assim*: é um app de
+   teste, sem loja).
 
 ### A cada partida
 
-| # | No Android (anfitrião) | No iPhone (convidado) | O que deve acontecer |
+| # | Android (anfitrião, no app) | Convidado (iPhone ou Android, no navegador) | O que deve acontecer |
 |---|---|---|---|
-| 1 | Chrome → site do jogo → **2 JOGADORES** → nome → **COMEÇAR** | | Tela **MODO DUPLA** com código da sala, QR e "aguardando o jogador 2…" |
-| 2 | Tocar **ENVIAR PELO APP NFC** | | Abre o app **Axis NFC** com o link da sala e o status **"Pronto"** (na 1ª vez o Android pode perguntar com que app abrir: escolha Axis NFC) |
-| 3 | Deixar o app aberto, tela ligada | Desbloquear, ficar na tela inicial (fora da Câmera e da Wallet) | |
-| 4 | Encostar **as costas** dos dois celulares: o **topo da traseira do iPhone** no **meio da traseira do Android**, parados por ~2 s | | No iPhone aparece um **aviso de NFC** com o site do jogo |
-| 5 | | Tocar no aviso | Safari abre **CONVITE · SALA XXXXXX** |
-| 6 | **Voltar para o Chrome** (botão voltar ou apps recentes) | **ENTRAR** → nome → **COMEÇAR** | Os dois vão para a escolha de nave |
-| 7 | Escolher a nave → **PRONTO** | Escolher a nave → **PRONTO** | A partida começa nos dois |
+| 1 | Abrir o app **Axis Invaders** | | O jogo abre em tela cheia, sem barras |
+| 2 | **2 JOGADORES** → nome → **COMEÇAR** | | Tela **MODO DUPLA** com QR e **ENCOSTE O OUTRO CELULAR** piscando (se aparecer *NFC desligado*, toque em **LIGAR NFC** e volte) |
+| 3 | Segurar o celular com a tela ligada | Desbloquear (iPhone: fora da Câmera e da Wallet) | |
+| 4 | Encostar **costas com costas** por ~2 s (iPhone: o topo da traseira no meio da traseira do Android) | | No convidado aparece um **aviso de NFC** com o site do jogo |
+| 5 | | Tocar no aviso | O navegador abre **CONVITE · SALA XXXXXX** |
+| 6 | (não precisa fazer nada: o app continua na tela) | **ENTRAR** → nome → **COMEÇAR** | Os dois vão para a escolha de nave; no Android convidado o jogo entra em tela cheia no primeiro toque |
+| 7 | Nave → **PRONTO** | Nave → **PRONTO** | A partida começa nos dois |
 
-**Se o aviso não aparecer no iPhone (passo 4):**
-- Mexa o iPhone devagar alguns centímetros para cima e para baixo: a antena do Android muda de
+**Se o aviso não aparecer (passo 4):**
+- Mexa o celular devagar alguns centímetros para cima e para baixo: a antena do Android muda de
   lugar conforme o modelo.
-- Tente pelo leitor explícito: Ajustes → Central de Controle → adicionar **Leitor de Tags NFC**;
-  abra a Central de Controle, toque no ícone e encoste de novo.
-- O QR da tela MODO DUPLA continua valendo como plano B (Câmera do iPhone → tocar no link).
+- iPhone: tente pelo leitor explícito (Ajustes → Central de Controle → **Leitor de Tags NFC**).
+- O QR da tela MODO DUPLA continua valendo como plano B.
 
-**Anote o resultado** (é a pergunta que este teste responde):
-funciona sozinho / só pelo leitor da Central de Controle / não funciona. Diga também o modelo dos
-dois celulares e a versão do iOS.
+**Anote:** se o aviso apareceu sozinho ou só pela Central de Controle, os modelos dos
+celulares e a versão do iOS; e se um **Android como convidado** também recebeu o convite
+(ainda não testado).
 
 ---
 
@@ -72,6 +70,6 @@ dois celulares e a versão do iOS.
 - Partidas em dupla não entram no ranking.
 - Se o parceiro sair de vez, a partida não continua sozinha: é preciso voltar ao menu.
 - Só 2 jogadores por sala; conexão sempre via Supabase (não é ponto-a-ponto).
-- O app NFC é um protótipo: instalado por APK, sem loja, sem ícone.
+- O app Android é instalado por APK (sem loja, sem ícone próprio). iPhone não convida por NFC (só QR).
 
 Se algo falhar, diga **a seção e o número do passo** e o que apareceu na tela.

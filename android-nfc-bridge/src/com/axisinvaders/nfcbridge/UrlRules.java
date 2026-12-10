@@ -4,10 +4,10 @@ import java.util.Locale;
 
 /**
  * Decides which URLs this app agrees to serve over NFC, and normalises them.
- * Used for both the axisnfc:// deep link and a URL pasted by hand.
+ * Used by window.AxisNative.setInvite (MainActivity): even though only the
+ * game's own pages can call it, the phone must never hand out an arbitrary URL.
  *
- * Spike allowlist (any web page can fire the deep link, so it must not be
- * able to make the phone hand out an arbitrary URL):
+ * Allowlist:
  * <ul>
  *   <li>https://tiagosalviatto.github.io/axis-invaders/ (or .../index.html), any query;</li>
  *   <li>http:// or https:// on localhost, 127.0.0.1, a *.local name or a private

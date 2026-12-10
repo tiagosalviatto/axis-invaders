@@ -16,6 +16,9 @@
   const PHONE_TEXT = 1.35;  // multiplier for small text (< 22px)
   const PHONE_UI = 1.3;     // multiplier for button size and button spacing
 
+  // The Android app (game + NFC invite), published next to the game.
+  const APK_URL = 'https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk';
+
   const FONT = '"Courier New", Consolas, monospace';
   const font = (size) => `bold ${size}px ${FONT}`;
 
@@ -607,6 +610,11 @@
     update(dt) {
       const stage = ns.stages[this.stageIdx];
 
+      // Android app: this phone acts as an NFC tag holding the invite only
+      // while the pairing screen is up.
+      if (this.state === STATES.PAIR && this.mp) ns.native.syncInvite(this.mp.url);
+      else ns.native.clearInvite();
+
       if (this.mp) {
         ns.coop.update(this, dt);
         // Partner gone (or our connection down): everything freezes behind
@@ -989,8 +997,8 @@
 
     // -- Co-op drawing -----------------------------------------------------
 
-    // Host pairing screen: room code, QR of the invite link and, on Android,
-    // the button that hands the invite to the NFC app (phone-to-phone).
+    // Host pairing screen: room code, QR of the invite link and, inside the
+    // Android app, the "touch phones" NFC invite (or how to get the app).
     drawPair() {
       const ctx = this.ctx;
       const cx = this.w / 2;
@@ -1008,7 +1016,9 @@
         ctx.drawImage(qr, Math.round(cx - qr.width / 2), Math.round(y));
         y += qr.width + 18;
       }
-      this.text('iPhone: aponte a câmera para o QR ou encoste no celular (app NFC)', cx, y, 13, '#aaa');
+      const nfc = ns.native.available ? ns.native.nfcState() : null;
+      this.text(nfc === 'on' ? 'o outro celular lê o QR com a câmera, ou encosta neste (NFC)'
+        : 'o outro celular aponta a câmera para o QR', cx, y, 13, '#aaa');
       this.text(mp.url.replace(/^https?:\/\//, ''), cx, y + 22, 11, '#666');
 
       const st = ns.net.status;
@@ -1023,15 +1033,25 @@
 
       let by = this.fb - 40;
       this.button('VOLTAR' + this.kb('ESC'), cx, by, 260, 40, 'back');
-      if (/Android/i.test(navigator.userAgent)) {
-        // Phone-to-phone NFC through the companion Android app (HCE): it makes
-        // this phone act as an NFC tag holding the invite. A custom-scheme link
-        // does nothing if the app isn't installed (intent:// would open the
-        // Play Store and drop the room).
+      if (nfc) {
+        // Android app: this phone is the NFC invite while this screen is up.
+        by -= 70 * this.S;
+        if (nfc === 'on') {
+          const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 250);
+          this.text('ENCOSTE O OUTRO CELULAR', cx, by - 12 * this.S, 22, `rgba(255,212,0,${pulse})`);
+          this.text('costas com costas, por 2 segundos', cx, by + 16 * this.S, 14, '#ddd');
+        } else if (nfc === 'off') {
+          this.text('NFC desligado: ligue para convidar encostando', cx, by - 30 * this.S, 14, '#FFD45A');
+          this.button('LIGAR NFC', cx, by + 8 * this.S, 260, 42, 'nfcon',
+            { primary: true, onPress: () => ns.native.openNfcSettings() });
+        } else {
+          this.text('este celular não convida por NFC: use o QR', cx, by, 14, '#aaa');
+        }
+      } else if (/Android/i.test(navigator.userAgent)) {
+        // Android in a browser: the app is what lets this phone invite by NFC.
         by -= 62 * this.S;
-        this.button('ENVIAR PELO APP NFC', cx, by, 300, 46, 'nfcapp', {
-          primary: true,
-          onPress: () => { location.href = 'axisnfc://share?url=' + encodeURIComponent(mp.url); }
+        this.button('BAIXAR APP (CONVITE POR NFC)', cx, by, 340, 42, 'getapp', {
+          onPress: () => { window.open(APK_URL, '_blank'); }
         });
       }
     }
