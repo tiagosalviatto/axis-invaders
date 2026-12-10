@@ -45,7 +45,7 @@ desde o carregamento da página. Todos os métodos são síncronos e devolvem **
 | `clearInvite()` | `"ok"` | Apaga o convite ativo. |
 | `nfcState()` | `"none"`, `"nohce"`, `"off"` ou `"on"` | `none`: sem NFC; `nohce`: NFC sem emulação de cartão; `off`: NFC desligado; `on`: pronto. |
 | `openNfcSettings()` | `"ok"` | Abre os ajustes de NFC (ou de rede sem fio, se não houver). |
-| `version()` | ex.: `"0.2"` | `versionName` do app. |
+| `version()` | ex.: `"0.3"` | `versionName` do app. |
 
 O user agent da WebView termina com ` AxisInvadersApp/<versão>`.
 
@@ -157,6 +157,15 @@ Se o banner não aparecer:
 - **(b) Ler pelo iPhone de forma explícita:** Ajustes → Central de Controle → adicionar o "Leitor de Tags NFC" (NFC Tag Reader). Abra a Central de Controle, toque no ícone e encoste. Outra opção é Atalhos → Automação → NFC → Escanear. Esse escaneamento só prova que o iPhone detecta o Android, não que lê a URL. E a automação não vai disparar depois, porque o Android usa um ID aleatório a cada toque.
 - **(c) Confirmar a tag com outro Android:** instale o **NXP TagInfo** no segundo Android, abra o app e encoste os dois celulares de costas. **Esperado:** ISO 14443-4 / NFC Forum Type 4, com um registro NDEF URI que traz a URL da sala. Se o TagInfo lê e o iPhone não, o problema está do lado do iOS.
 
+## Atualizações
+
+O app carrega o jogo de `GAME_URL` (o GitHub Pages) toda vez que a tela é criada, com o cache
+HTTP padrão da WebView. Por isso **o jogo se atualiza sem reinstalar**: basta fechar o app
+dos recentes e abrir de novo (o `index.html` pode ficar em cache por até ~10 minutos; os
+arquivos JS/CSS mudam de endereço a cada versão pelo `?v=`). Um APK novo só é necessário
+quando muda algo do próprio app: código Java, manifesto, ícone ou regras de URL. Nesse caso,
+suba `versionCode`/`versionName`, recompile e copie para `apk/`.
+
 ## Resultado do teste
 
 **2026-12-10: funcionou** (protótipo 0.1, app separado do jogo). Com o app aberto no Android (via **ENVIAR PELO APP NFC** no jogo
@@ -164,5 +173,5 @@ publicado), o iPhone encostado abriu o convite da sala no Safari e a partida em 
 
 Ainda a registrar, para futuros testes: modelo e versão do Android, modelo
 e versão do iOS do iPhone, se o aviso apareceu sozinho ou só pelo leitor da Central de
-Controle, e quantos acertos em 3 tentativas. A versão 0.2 (jogo dentro do app) ainda não foi
-testada num celular.
+Controle, e quantos acertos em 3 tentativas. As versões 0.2 (jogo dentro do app) e 0.3
+(ícone) ainda não foram testadas num celular.

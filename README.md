@@ -115,6 +115,12 @@ funcionando com Android → iPhone.
    NFC e, tocando nele, o convite abre no navegador. O app não sai da tela: a escolha de nave
    aparece sozinha quando o convidado entra.
 
+**Atualizações:** o app abre o jogo direto do site, então **o jogo dentro dele se atualiza
+sozinho**: depois de uma versão nova, feche o app por completo (tire-o dos recentes) e abra de
+novo; o celular pode levar até ~10 minutos para buscar a página nova. Reinstalar o APK só é
+preciso quando o **próprio app** muda (versão atual **0.3**, que trouxe o ícone com o logo);
+instala por cima, sem perder nada.
+
 Se o NFC estiver desligado, a própria tela oferece **LIGAR NFC**. Se o aviso não aparecer, mexa
 o celular alguns centímetros (a antena muda conforme o modelo) ou use o QR code. No navegador
 do Android, a tela MODO DUPLA mostra **BAIXAR APP** em vez do convite por NFC. Um iPhone não
@@ -131,6 +137,10 @@ Passo a passo completo, com o que conferir durante a partida: [`TESTE-DUPLA.md`]
 - Se a conexão cair, o jogo congela com um aviso e os dois voltam **pausados** quando a
   conexão volta — inclusive se o Safari recarregar a página (é só tocar em ENTRAR de novo).
 - Só 2 jogadores por sala; um terceiro aparelho vê "sala ocupada".
+- Os dois celulares precisam estar na **mesma versão** do jogo: depois de uma atualização,
+  recarregue os dois (o app, fechando e abrindo). Versões diferentes não pareiam.
+- As regras de acerto valem para os dois: núcleo da nave, 1,5 s piscando depois de um tiro
+  (as duas telas mostram a piscada), e cada nave atira a própria rajada.
 
 ### Como funciona
 
@@ -205,6 +215,14 @@ sem isso, celulares podem misturar arquivos velhos e novos.
   canvas, desenhada pelo navegador (o loop do jogo não gasta nada com ela), e a tela "ligando"
   como uma TV velha ao abrir. Botão **TV** no canto do menu (ou tecla `C`); a escolha fica
   salva no aparelho.
+- Mecânica de tiro e acerto baseada em referências de *shmup*: núcleo de colisão menor que o
+  desenho e colisão assimétrica a favor do jogador, invencibilidade curta após dano com
+  cancelamento dos tiros próximos (Boghog, *Bullet hell shmup 101*; "The 1-pixel collision
+  box", Game Developer; Juul, *Fear of Failing?*, 2009); naves com o mesmo dano por segundo e
+  identidade pelo formato do tiro (tipos de nave do DoDonPachi e de Touhou); limite de rajadas
+  na tela (Galaga); toque relativo sem limite de velocidade nem suavização (fórum
+  shmups.system11 sobre shmups de celular; Jota et al., CHI 2013, sobre latência no arrastar).
+  Parâmetros em `src/ships.js` e no topo de `src/entities.js` / `src/game.js`.
 - Input por **ações** (teclado, mouse e toque alimentam a mesma camada) via Pointer Events;
   botões desenhados no próprio canvas.
 - No celular, canvas em retrato com a resolução real da tela (até 2×); *web app manifest*

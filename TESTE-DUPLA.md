@@ -13,7 +13,9 @@ Tudo pelo site publicado: **https://tiagosalviatto.github.io/axis-invaders/**
 ### Uma vez só: instalar o app no Android de quem convida
 
 O app é o próprio jogo, em tela cheia, com o convite por NFC embutido. Quem já tinha o app
-"Axis NFC" instala esta versão por cima.
+"Axis NFC" instala esta versão por cima. O jogo dentro do app **se atualiza sozinho** (ele abre
+o site): após uma versão nova, feche o app dos recentes e abra de novo. Só reinstale o APK
+quando o app mudar (versão atual 0.3, com o ícone do jogo).
 
 1. No **Chrome do Android**, abra:
    **https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk**
@@ -62,6 +64,8 @@ celulares e a versão do iOS; e se um **Android como convidado** também recebeu
 | 2 | Pausar no iPhone (botão **II**) | Os dois pausam; **CONTINUAR** em qualquer um retoma os dois |
 | 3 | iPhone: ir para outro app ~10 s e voltar | Android mostra **CONEXÃO PERDIDA**; ao voltar, o aviso some e os dois estão pausados |
 | 4 | Recarregar a página no iPhone e tocar ENTRAR de novo | Volta para a mesma partida (pode levar até ~5 s) |
+| 4b | Um dos dois levar um tiro | A nave dele **pisca por 1,5 s nas duas telas** e os tiros em volta somem; outro tiro durante a piscada não tira vida |
+| 4c | Cada um com uma nave diferente | Na outra tela aparecem os tiros certos do parceiro (duplo, agulha ou leque) |
 | 5 | Um dos dois perder as 3 vidas | Ele some com "você caiu · volta na próxima fase"; o outro continua |
 | 6 | Os dois perderem (ou zerar a fase) | Mesma tela nos dois (GAME OVER ou FASE CONCLUÍDA); nada vai para o ranking |
 
@@ -70,6 +74,8 @@ celulares e a versão do iOS; e se um **Android como convidado** também recebeu
 - Partidas em dupla não entram no ranking.
 - Se o parceiro sair de vez, a partida não continua sozinha: é preciso voltar ao menu.
 - Só 2 jogadores por sala; conexão sempre via Supabase (não é ponto-a-ponto).
-- O app Android é instalado por APK (sem loja, sem ícone próprio). iPhone não convida por NFC (só QR).
+- O app Android é instalado por APK (sem loja). iPhone não convida por NFC (só QR).
+- Os dois celulares precisam estar na mesma versão do jogo: se um mostrar erro de versão ao
+  entrar, recarregue os dois.
 
 Se algo falhar, diga **a seção e o número do passo** e o que apareceu na tela.
