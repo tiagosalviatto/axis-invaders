@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Axis NFC</string>
+    <string name="service_description">Axis NFC: tag com o link da sala</string>
+    <string name="aid_group_description">Tag NFC Forum Type 4 (NDEF)</string>
+</resources>
