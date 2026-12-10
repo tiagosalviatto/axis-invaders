@@ -13,7 +13,7 @@
 
   function playing() {
     const g = ns.game;
-    return !!g && g.state === 'play' && !g.paused;
+    return !!g && g.state === 'play' && !g.paused && !(ns.coop && ns.coop.blocked(g));
   }
 
   // In the phone layout any pointer steers (so the mouse works when testing

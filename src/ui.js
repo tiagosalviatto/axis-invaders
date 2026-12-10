@@ -9,8 +9,11 @@
 
   function begin() { buttons = []; }
 
-  function add(rect, action, payload) {
-    buttons.push({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, action, payload });
+  // `onPress` (optional) runs synchronously inside the `click` event instead of
+  // queueing the action: for APIs that need a user gesture (Web NFC, opening
+  // another app). A touch pointerdown doesn't count as one; click does.
+  function add(rect, action, payload, onPress) {
+    buttons.push({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, action, payload, onPress });
   }
 
   // Logical (game) size of the canvas — its pixel size may be larger on phones.
@@ -43,9 +46,16 @@
       // Unlock WebAudio inside the gesture itself (required by iOS Safari).
       if (ns.audio) ns.audio.enable();
       const b = hit(toCanvas(e));
-      if (b) ns.input.trigger(b.action, b.payload);
+      if (b && b.onPress) { /* handled on click, below */ }
+      else if (b) ns.input.trigger(b.action, b.payload);
       else ns.input.trigger('tap');
       e.preventDefault();
+    });
+    // click still fires after pointerdown.preventDefault() and carries user
+    // activation for both mouse and touch.
+    cv.addEventListener('click', (e) => {
+      const b = hit(toCanvas(e));
+      if (b && b.onPress) b.onPress();
     });
   }
 

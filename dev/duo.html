@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Axis Invaders — teste de dupla no PC</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; color: #aaa; font: 12px monospace; }
+    .row { display: flex; height: calc(100% - 22px); gap: 6px; padding: 0 6px; }
+    iframe { flex: 1; border: 1px solid #333; background: #000; }
+    p { margin: 4px 8px; height: 14px; }
+  </style>
+</head>
+<body>
+  <!-- Dev tool: both co-op phones side by side in one visible tab (a hidden
+       tab pauses requestAnimationFrame, so two tabs can't play together).
+       Left = host: click "2 JOGADORES". The right frame then opens the
+       invite for that room by itself. Use the mouse to drag-steer each side. -->
+  <p id="msg">esquerda = anfitrião: clique em 2 JOGADORES · a direita entra sozinha na sala</p>
+  <div class="row">
+    <iframe id="host" src="../?portrait&net"></iframe>
+    <iframe id="guest" src="about:blank"></iframe>
+  </div>
+  <script>
+    const host = document.getElementById('host');
+    const guest = document.getElementById('guest');
+    const msg = document.getElementById('msg');
+    let code = null;
+    setInterval(() => {
+      let g;
+      try { g = host.contentWindow.AxisInvaders && host.contentWindow.AxisInvaders.game; } catch (e) { return; }
+      const c = g && g.mp && g.mp.role === 'host' ? g.mp.code : null;
+      if (c && c !== code) {
+        code = c;
+        guest.src = '../?portrait&net&room=' + c;
+        msg.textContent = 'sala ' + c + ' · direita = convidado (clique ENTRAR)';
+      }
+    }, 500);
+  </script>
+</body>
+</html>

@@ -22,11 +22,20 @@
   const H = portrait
     ? Math.round(Math.min(1400, Math.max(900, 600 * window.innerHeight / window.innerWidth)))
     : 600;
-  const dpr = touchLayout ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
-  ns.view = { w: W, h: H, dpr };
-  document.documentElement.style.setProperty('--game-aspect', String(W / H));
+
+  // Size the play area. Also used by co-op: the guest adopts the host's size,
+  // so both phones simulate/draw the exact same field (letterboxed if needed).
+  function setView(w, h) {
+    const dpr = touchLayout ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ns.view = { w, h, dpr };
+    document.documentElement.style.setProperty('--game-aspect', String(w / h));
+    if (ns.game) ns.game.resize();
+  }
+  setView(W, H);
+  ns.setView = setView;
+  setView.initial = { w: W, h: H }; // restored when a co-op guest leaves the room
 
   ns.ui.attach(canvas);
   ns.touch.attach(canvas);
@@ -34,16 +43,26 @@
   ns.sprites.preloadAssets().then(() => {
     const game = new ns.Game(canvas);
     ns.game = game; // exposed for debugging / preview inspection
+
+    // Opened from a co-op invite (QR / NFC sticker): go straight to it.
+    const invite = ns.net.codeFromLocation();
+    if (invite) game.openInvite(invite);
     let lastT = performance.now();
 
     function frame(t) {
+      // Scheduled first: an error in one frame (e.g. a bad network message in
+      // co-op) must not stop the game loop for good.
+      requestAnimationFrame(frame);
       let dt = (t - lastT) / 1000;
       if (dt > 0.033) dt = 0.033; // clamp big hitches (tab switch, GC pauses)
       if (dt < 0) dt = 0;
       lastT = t;
-      game.update(dt);
-      game.draw(t);
-      requestAnimationFrame(frame);
+      try {
+        game.update(dt);
+        game.draw(t);
+      } catch (e) {
+        console.error(e);
+      }
     }
 
     requestAnimationFrame((t) => { lastT = t; frame(t); });

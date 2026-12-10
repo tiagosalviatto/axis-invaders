@@ -72,6 +72,47 @@ O jogo detecta o celular e se adapta:
   menu → *Instalar app*) para abrir em tela cheia, como um app.
 - Vibra ao levar dano (Android; navegadores do iPhone não permitem).
 
+## Jogar em dupla (2 celulares)
+
+Dois jogadores, cada um no seu celular, na mesma partida: mesmos inimigos, mesmo chefe,
+pontuação do time.
+
+1. **Quem cria a sala** (de preferência Android + Chrome): menu → **2 JOGADORES** → nome. A
+   tela de pareamento mostra o código da sala, um QR code e, no Android, os botões de NFC.
+2. **Quem entra** (iPhone ou qualquer celular) recebe o convite de um destes jeitos:
+   - **QR code:** aponta a câmera para a tela do anfitrião;
+   - **adesivo NFC:** o anfitrião toca em **GRAVAR TAG NFC** e encosta um adesivo NFC
+     (NTAG213/215) atrás do celular; depois o iPhone encosta no adesivo;
+   - **celular→celular (experimental):** com o app `android-nfc-bridge` instalado no Android
+     ([baixar o APK](https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk)),
+     **ENVIAR PELO APP NFC** faz o Android se passar por uma tag NFC; o iPhone encosta nas
+     costas dele. Passo a passo em [`TESTE-DUPLA.md`](TESTE-DUPLA.md); detalhes técnicos em
+     `android-nfc-bridge/README.md`.
+3. O convidado toca em **ENTRAR**, informa o nome, e os dois escolhem a nave e tocam em
+   **PRONTO**. A partida começa nos dois celulares ao mesmo tempo.
+
+Regras da dupla: **3 vidas para cada um**. Quem perde as vidas assiste até o fim da fase e
+volta na seguinte com 1 vida; game over quando os dois caem. Qualquer um pode pausar (pausa
+os dois). Partidas em dupla **não entram no ranking**.
+
+Se a conexão cair, o jogo congela com um aviso e continua sozinho quando o parceiro volta
+(inclusive se o Safari recarregar a página: basta abrir o convite de novo).
+
+**Como funciona:** o celular de quem criou a sala roda a partida inteira e manda o estado
+~15 vezes por segundo; o outro move a própria nave na hora e desenha o resto. A conexão passa
+pelo **Supabase Realtime** (o mesmo projeto do ranking, sem servidor próprio). O NFC só carrega
+o link da sala (`…/axis-invaders/?room=CÓDIGO`).
+
+**Limites:** o plano gratuito do Supabase aguenta ~100 mensagens/s e ~2 milhões/mês; uma
+dupla em jogo usa ~45/s (medido), ou seja, umas 12 horas de partida por mês. Duas salas jogando
+ao mesmo tempo já chegam perto do limite por segundo, e estourar as cotas pode suspender o
+projeto (que também guarda o ranking). Web NFC só existe no Chrome do
+Android, com HTTPS.
+
+**Testar no PC:** sirva o projeto localmente e abra `http://localhost:8000/dev/duo.html`: os
+dois celulares lado a lado na mesma aba (anfitrião à esquerda; a direita entra sozinha na
+sala). Acrescente `?net` à URL do jogo para ver a conexão (latência, mensagens/s).
+
 ## Controles
 
 **Teclado (computador)**
@@ -121,3 +162,7 @@ sem isso, celulares podem misturar arquivos velhos e novos.
 - Rankings via Supabase (REST/PostgREST por `fetch`), com cache local (`localStorage`) de
   fallback.
 - Tudo num único namespace `window.AxisInvaders`, carregado por `<script>` em ordem.
+- Modo dupla: `net.js` (cliente mínimo do Supabase Realtime, protocolo Phoenix sobre
+  WebSocket), `coop.js` (sala, pareamento, telas sincronizadas), `coopSync.js` (snapshots do
+  anfitrião e nave local do convidado), `nfc.js` (Web NFC), `qr.js` +
+  `vendor/qrcode.js` (qrcode-generator, MIT).

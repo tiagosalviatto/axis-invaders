@@ -380,6 +380,11 @@
     return bake(SHIP_GRIDS[shipId] || PLAYER, SHIP_PREVIEW_PAL, SCALE);
   }
 
+  // Just a ship in a stage's palette (co-op: the partner's ship).
+  function buildShipSprite(stageIdx, shipId) {
+    return bake(SHIP_GRIDS[shipId] || PLAYER, PALETTES[stageIdx], SCALE);
+  }
+
   function buildStageSprites(stageIdx, shipId) {
     const pal = PALETTES[stageIdx];
     const shipGrid = SHIP_GRIDS[shipId] || PLAYER;
@@ -411,6 +416,7 @@
     SCALE,
     PALETTES,
     buildStageSprites,
+    buildShipSprite,
     buildShipPreview,
     preloadAssets
   };

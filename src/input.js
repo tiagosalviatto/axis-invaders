@@ -8,6 +8,7 @@
     confirm: ['Space', 'Enter'],
     back:    ['Escape', 'Backspace'],
     ranking: ['KeyR'],
+    duo:     ['Digit2', 'Numpad2'],
     pause:   ['KeyP'],
     left:    ['ArrowLeft', 'KeyA'],
     right:   ['ArrowRight', 'KeyD'],

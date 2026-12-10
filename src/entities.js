@@ -92,6 +92,8 @@
       this.h = bitmap.height;
       this.x = x;
       this.y = y;
+      this.x0 = x; // starting slot: co-op guests rebuild positions from the grid offset
+      this.y0 = y;
       this.type = type;
       this.alive = true;
     }
@@ -107,6 +109,10 @@
       this.timer = 0;
       this.fireTimer = 0;
       this.canvasW = canvasW;
+      // Total march so far. Every living enemy has moved by exactly this much,
+      // so (offset + alive mask) describes the whole grid (co-op snapshots).
+      this.ox = 0;
+      this.oy = 0;
 
       const cols = stage.cols;
       const rows = stage.rows;
@@ -171,8 +177,22 @@
       if (hitEdge) {
         this.dir *= -1;
         for (const e of this.enemies) if (e.alive) e.y += 18;
+        this.oy += 18;
       } else {
         for (const e of this.enemies) if (e.alive) e.x += this.dir * stepX;
+        this.ox += this.dir * stepX;
+      }
+    }
+
+    // Co-op guest: take the host's grid state (march offset + "1"/"0" per enemy).
+    applyNet(ox, oy, mask) {
+      this.ox = ox;
+      this.oy = oy;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        e.alive = mask.charCodeAt(i) === 49; // '1'
+        e.x = e.x0 + ox;
+        e.y = e.y0 + oy;
       }
     }
 
@@ -465,6 +485,7 @@
           b.state = 'firing';
           b.timer = (boss.cfg.beamFireMs || 400) / 1000;
           b.damaged = false;
+          b.damagedP = false; // co-op: the partner's ship has its own one hit
         } else if (b.state === 'firing') {
           b.state = 'cooldown';
           b.timer = (boss.cfg.beamCooldownMs || 1500) / 1000;

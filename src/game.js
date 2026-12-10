@@ -3,7 +3,9 @@
 
   const STATES = {
     MENU: 'menu', SELECT: 'select', NAME: 'name', STORY: 'story', INTRO: 'intro',
-    PLAY: 'play', CLEAR: 'clear', OVER: 'over', WIN: 'win', RANKING: 'ranking'
+    PLAY: 'play', CLEAR: 'clear', OVER: 'over', WIN: 'win', RANKING: 'ranking',
+    PAIR: 'pair',  // co-op host: room code + QR + NFC, waiting for player 2
+    JOIN: 'join'   // co-op guest: invite screen, then connecting to the host
   };
 
   const STORY_CPS = 38;            // typewriter speed (characters per second)
@@ -88,6 +90,21 @@
       this.clearStageScore = 0; // points earned in the stage just cleared
       this.clearStageTime = 0;  // seconds taken by the stage just cleared
 
+      // Co-op (2 phones). null in solo play; see coop.js. The local ship is
+      // always this.player; the other phone's ship is this.partner.
+      this.mp = null;
+      this.mpIntent = null;     // 'host' | 'guest' while the name prompt is open
+      this.inviteCode = null;   // guest: room code from the invite link
+      this.partner = null;
+      this.partnerShip = null;
+      this.partnerName = '';
+      this.partnerLives = 0;
+      this.dead = false;        // co-op: out of lives, watching until the next stage
+      this.partnerDead = false;
+      this.advSent = false;     // guest asked the host to advance this screen
+      this.nfcMsg = '';
+      this.nfcBusy = false;
+
       this.nameEl = document.getElementById('nameEntry');
       this.nameInput = document.getElementById('nameInput');
       const saveBtn = document.getElementById('nameSave');
@@ -102,9 +119,27 @@
       // Auto-pause when the tab/app goes to the background (call, notification, app switch).
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) return;
-        if (this.state === STATES.PLAY) this.paused = true;
+        if (this.state === STATES.PLAY) this.setPaused(true); // co-op: pauses both phones
+        else if (this.mp && this.mp.started && this.mp.role === 'guest') {
+          // Story/intro: the host may start play without us, so it pauses
+          // the moment play begins.
+          this.mp.pauseSeq++;
+          this.mp.pauseOn = true;
+          ns.net.send('pause', { on: true, seq: this.mp.pauseSeq });
+        }
         if (ns.touch) ns.touch.release();
       });
+    }
+
+    // Logical size changed (co-op guest adopts the host's play area).
+    resize() {
+      const view = ns.view;
+      this.w = view.w;
+      this.h = view.h;
+      this.ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+      this.ctx.imageSmoothingEnabled = false;
+      this.thumbZone = (this.phone && this.h > this.w) ? Math.round(this.h * 0.14) : 0;
+      this.bgState = {};
     }
 
     startStage(idx) {
@@ -115,7 +150,29 @@
         this.w, this.h, this.sprites.player,
         Object.assign({ bottomPad: this.thumbZone }, ns.ships.defs[this.shipId])
       );
+      this.partner = null;
+      this.dead = false;
+      this.partnerDead = false;
+      this.advSent = false;
+      if (this.mp) {
+        // Co-op: host ship on the left, guest ship on the right. Anyone out of
+        // lives comes back for the new stage with one.
+        const pShip = this.partnerShip || ns.ships.DEFAULT;
+        this.partner = new ns.entities.Player(
+          this.w, this.h, ns.sprites.buildShipSprite(idx, pShip),
+          Object.assign({ bottomPad: this.thumbZone }, ns.ships.defs[pShip])
+        );
+        const hostSide = this.mp.role === 'host';
+        this.player.x = Math.round(this.w * (hostSide ? 0.33 : 0.67) - this.player.w / 2);
+        this.partner.x = Math.round(this.w * (hostSide ? 0.67 : 0.33) - this.partner.w / 2);
+        this.partner.tx = this.partner.x; // network target (see coopSync)
+        this.partner.ty = this.partner.y;
+        if (this.lives <= 0) this.lives = 1;
+        if (this.partnerLives <= 0) this.partnerLives = 1;
+      }
       this.grid = new ns.entities.EnemyGrid(stage, this.sprites, this.w);
+      this.fxQueue = [];   // co-op host: effects for the next snapshot
+      this.myBullets = (this.mp && this.mp.role === 'guest') ? [] : null; // co-op guest: own shots
       this.bosses.length = 0;
       this.policePhase2 = false;
       this.reinforcements = 0;
@@ -138,6 +195,7 @@
     beginIntro() {
       this.state = STATES.INTRO;
       this.introTime = 1.2;
+      this.advSent = false;
     }
 
     startGame() {
@@ -147,6 +205,130 @@
       this.device = detectDevice();
       this.hideNameEntry();
       this.startStage(0);
+    }
+
+    // Co-op run (both phones): 3 lives each, team score. Called by coop.js
+    // once both players are ready (host) or the host starts the run (guest).
+    startCoopGame() {
+      this.score = 0;
+      this.lives = 3;
+      this.partnerLives = 3;
+      this.stageTimes = [];
+      this.device = detectDevice();
+      this.hideNameEntry();
+      this.startStage(0);
+    }
+
+    // -- Co-op screens ----------------------------------------------------
+
+    // Guest opened an invite link: show the invite before asking anything.
+    openInvite(code) {
+      this.inviteCode = code;
+      this.mp = null;
+      this.state = STATES.JOIN;
+    }
+
+    // Both phones are in the room: pick ships (SELECT, co-op flavor).
+    enterDuoSelect() {
+      ns.input.clear();
+      if (ns.nfc) ns.nfc.abort(); // the sticker isn't needed anymore
+      this.selIdx = Math.max(0, ns.ships.order.indexOf(this.shipId));
+      this.mp.ready = false;
+      this.state = STATES.SELECT;
+    }
+
+    // The ship we have highlighted in the co-op lobby.
+    duoShip() { return ns.ships.order[this.selIdx] || ns.ships.DEFAULT; }
+
+    // Leave co-op (or abandon the invite) and go back to the title screen.
+    leaveCoop() {
+      const wasGuest = this.mp && this.mp.role === 'guest';
+      if (this.mp) ns.coop.leave(this);
+      ns.coop.clearInviteUrl(); // also when the invite was declined
+      this.mp = null;
+      this.partner = null;
+      this.dead = false;
+      this.partnerDead = false;
+      this.advSent = false;
+      this.myBullets = null;
+      this.inviteCode = null;
+      this.mpIntent = null;
+      this.paused = false;
+      this.hideNameEntry();
+      // A guest played on the host's screen size: back to this phone's own.
+      const init = ns.setView && ns.setView.initial;
+      if (wasGuest && init && (init.w !== this.w || init.h !== this.h)) ns.setView(init.w, init.h);
+      ns.input.clear();
+      this.state = STATES.MENU;
+    }
+
+    // Guest: ask the host to advance the shared screen (once per screen).
+    requestAdvance() {
+      if (this.advSent) return;
+      ns.net.send('adv', { st: this.state, stage: this.stageIdx });
+      this.advSent = true;
+    }
+
+    // Host: the guest tapped "continue". Ignored unless it was about the
+    // screen we're on (a late tap must not skip the next story).
+    remoteAdvance(p) {
+      if (!p || p.st !== this.state || p.stage !== this.stageIdx) return;
+      if (this.state === STATES.STORY) this.beginIntro(); // the guest has read it all
+      else if (this.state === STATES.CLEAR) this.continueAfterClear();
+    }
+
+    // Pause/unpause from this phone. Co-op: the other phone follows. The guest
+    // numbers its requests so older snapshots can't undo them (coopSync).
+    setPaused(on) {
+      this.paused = on;
+      const mp = this.mp;
+      if (!mp) return;
+      if (mp.role === 'guest') {
+        mp.pauseSeq++;
+        mp.pauseOn = on;
+        mp.t.pauseRe = 0; // re-sent by coopSync until the host confirms it
+        ns.net.send('pause', { on, seq: mp.pauseSeq });
+      } else {
+        ns.net.send('pause', { on });
+        mp.t.snap = Infinity; // snapshot right away with the new state
+      }
+    }
+
+    // The partner paused/unpaused (or left the app). On the host, a pause
+    // that arrives before play starts is kept until it does.
+    remotePause(on, seq) {
+      const mp = this.mp;
+      if (mp && mp.role === 'host') {
+        if (typeof seq === 'number') {
+          if (seq < mp.pauseSeq) return; // an older request arriving late
+          mp.pauseSeq = seq;
+        }
+        mp.t.snap = Infinity;
+        if (this.state !== STATES.PLAY) { mp.pendingPause = on; return; }
+      }
+      if (this.state === STATES.PLAY) this.paused = on;
+    }
+
+    // Web NFC write of the room link. Runs inside the tap itself (Chrome only
+    // allows NFC from a user gesture), hence a button callback, not update().
+    nfcWrite() {
+      if (!this.mp || this.state !== STATES.PAIR) return;
+      if (this.nfcBusy) { ns.nfc.abort(); return; }
+      this.nfcBusy = true;
+      this.nfcMsg = 'encoste o adesivo NFC atrás do celular…';
+      ns.nfc.writeUrl(this.mp.url).then(() => {
+        this.nfcMsg = 'tag gravada ✓ agora o iPhone encosta no adesivo';
+        this.buzz(80);
+      }).catch((e) => {
+        const why = {
+          denied: 'permissão de NFC negada',
+          'nfc-off': 'ligue o NFC nas configurações do Android',
+          timeout: 'nenhum adesivo encostado, tente de novo',
+          aborted: 'gravação cancelada',
+          unsupported: 'sem NFC neste celular, ou adesivo incompatível'
+        };
+        this.nfcMsg = why[e.code] || ('não consegui gravar: ' + ((e.cause && e.cause.message) || e.message));
+      }).finally(() => { this.nfcBusy = false; });
     }
 
     // Award completion + speed bonuses for the stage just cleared and record
@@ -170,11 +352,7 @@
     // Called when a boss reaches 0 HP. Awards the kill and, for the viatura,
     // triggers phase 2: it splits into two hovering police officers.
     onBossDefeated(boss) {
-      ns.entities.spawnBigExplosion(
-        this.particles,
-        boss.x + boss.w / 2, boss.y + boss.h / 2,
-        ['#FFD400', '#FF3030', '#FFFFFF', '#FFA040']
-      );
+      this.boom(boss.x + boss.w / 2, boss.y + boss.h / 2, ['#FFD400', '#FF3030', '#FFFFFF', '#FFA040'], true);
       this.score += 200;
       this.flash = 0.25;
       if (boss.behaviorKey === 'police' && !this.policePhase2) {
@@ -182,8 +360,86 @@
         this.spawnPoliceOfficers();
         this.flash = 0.45;
         this.reinforcements = 1.8;
-        ns.audio.playHit();
+        this.fx('rf', 1.8);
+        this.sfx('hit');
       }
+      this.fx('fl', this.flash);
+    }
+
+    // -- Effects + damage (shared by solo and the co-op host) ---------------
+
+    // Co-op host: queue an effect for the guest to replay (sent with the next
+    // snapshot). No-op in solo.
+    fx(...args) {
+      if (this.mp && this.mp.role === 'host' && this.mp.started) ns.coopSync.queueFx(this, args);
+    }
+
+    // Co-op host: the guest's ship for hit tests, at the position the guest
+    // last reported (the drawn one glides behind it for smoothness).
+    partnerBox() {
+      const p = this.partner;
+      return { x: p.tx != null ? p.tx : p.x, y: p.ty != null ? p.ty : p.y, w: p.w, h: p.h };
+    }
+
+    boom(x, y, palette, big) {
+      if (big) ns.entities.spawnBigExplosion(this.particles, x, y, palette);
+      else ns.entities.spawnExplosion(this.particles, x, y, palette);
+      this.fx('x', Math.round(x), Math.round(y), palette.filter(c => !!c), big ? 1 : 0);
+    }
+
+    sfx(name) {
+      if (name === 'explode') ns.audio.playExplode();
+      else if (name === 'hit') ns.audio.playHit();
+      this.fx('s', name);
+    }
+
+    // Which ship (if any) an enemy shot touches: 'me', 'partner' or null.
+    shipHitBy(rect) {
+      if (!this.dead && ns.entities.aabb(rect, this.player)) return 'me';
+      if (this.partner && !this.partnerDead && ns.entities.aabb(rect, this.partnerBox())) return 'partner';
+      return null;
+    }
+
+    // A ship takes a hit. Solo: game over at 0 lives. Co-op: that ship sits
+    // out until the next stage; game over when both are out.
+    hurt(who, flash, buzzMs, palette) {
+      if (who === 'me' ? this.dead : this.partnerDead) return; // already out
+      const ent = who === 'me' ? this.player : this.partner;
+      this.boom(ent.x + ent.w / 2, ent.y + ent.h / 2, palette, false);
+      this.sfx('hit');
+      if (who === 'me') {
+        this.lives -= 1;
+        this.flash = flash;
+        this.buzz(buzzMs);
+      } else {
+        this.partnerLives -= 1;
+        this.fx('hurt', flash, buzzMs); // the guest flashes/vibrates on its phone
+      }
+      if (!this.mp) {
+        if (this.lives <= 0) this.endGame(STATES.OVER);
+        return;
+      }
+      if (this.lives <= 0) this.dead = true;
+      if (this.partnerLives <= 0) this.partnerDead = true;
+      if (this.dead && this.partnerDead) this.endGame(STATES.OVER);
+    }
+
+    // Co-op: the aiming police officer switches between living ships every 2 s.
+    aimTarget() {
+      const ships = [];
+      if (!this.dead) ships.push(this.player);
+      if (this.partner && !this.partnerDead) ships.push(this.partner);
+      if (!ships.length) return this.player;
+      return ships[Math.floor(this.stageTime / 2) % ships.length];
+    }
+
+    // The y the enemy grid must not reach: the lowest living ship's top.
+    lowestShipY() {
+      if (!this.partner) return this.player.y;
+      let y = -Infinity;
+      if (!this.dead) y = Math.max(y, this.player.y);
+      if (!this.partnerDead) y = Math.max(y, this.partnerBox().y);
+      return y === -Infinity ? this.player.y : y;
     }
 
     // Spawn the two phase-2 officers: a left "aim" officer that tracks the
@@ -224,6 +480,7 @@
       this.hideNameEntry();
       this.myEntryKey = null;
       if (state === STATES.OVER) this.buzz(220);
+      if (this.mp) return; // co-op runs don't go to the rankings (MVP)
       if (state === STATES.WIN) {
         const total = Math.round(this.stageTimes.reduce((a, b) => a + b, 0) * 10) / 10;
         this.saveScore({
@@ -304,6 +561,10 @@
       const typed = ((this.nameInput && this.nameInput.value) || '').trim().slice(0, 16);
       this.playerName = typed || 'ANON';
       saveName(this.playerName);
+      const intent = this.mpIntent;
+      this.mpIntent = null;
+      if (intent === 'host') { this.hideNameEntry(); ns.coop.host(this); return; }
+      if (intent === 'guest') { this.hideNameEntry(); ns.coop.join(this, this.inviteCode); return; }
       this.startGame();
     }
 
@@ -311,7 +572,37 @@
       if (this.state !== STATES.NAME) return;
       this.hideNameEntry();
       ns.input.clear();
+      const intent = this.mpIntent;
+      this.mpIntent = null;
+      if (intent === 'host') { this.state = STATES.MENU; return; }
+      if (intent === 'guest') { this.state = STATES.JOIN; return; }
       this.state = STATES.SELECT;
+    }
+
+    // Co-op lobby: each phone picks its own ship and says PRONTO. The host
+    // starts the run once both are ready (coop.update).
+    updateDuoSelect() {
+      const mp = this.mp;
+      const n = ns.ships.order.length;
+      const before = this.selIdx;
+      const pick = ns.input.take('pick');
+      if (pick !== null) {
+        if (pick === this.selIdx && !mp.ready) ns.input.trigger('confirm'); // second tap = ready
+        else this.selIdx = pick;
+      }
+      if (ns.input.pressed('left')) this.selIdx = (this.selIdx - 1 + n) % n;
+      if (ns.input.pressed('right')) this.selIdx = (this.selIdx + 1) % n;
+      if (this.selIdx !== before) {
+        ns.audio.playShoot();
+        mp.ready = false; // changing ship cancels PRONTO
+        ns.coop.sendLobby(this);
+      }
+      if (ns.input.pressed('confirm')) {
+        this.shipId = this.duoShip();
+        mp.ready = !mp.ready;
+        ns.coop.sendLobby(this);
+      }
+      if (ns.input.pressed('back') || ns.input.pressed('leave')) this.leaveCoop();
     }
 
     // Stage just cleared: save its result to that stage's board and show it.
@@ -321,6 +612,8 @@
       this.clearStageScore = Math.max(0, this.score - this.stageScoreStart);
       this.clearStageTime = Math.max(0.1, this.stageTimes[this.stageTimes.length - 1] || 0);
       this.state = STATES.CLEAR;
+      this.advSent = false;
+      if (this.mp) return; // co-op runs don't go to the rankings (MVP)
       this.saveScore({
         stage: stage.id,
         name: this.playerName,
@@ -339,8 +632,42 @@
     update(dt) {
       const stage = ns.stages[this.stageIdx];
 
+      if (this.mp) {
+        ns.coop.update(this, dt);
+        // Partner gone (or our connection down): everything freezes behind
+        // the overlay until they're back or we leave. Input is dropped so taps
+        // made meanwhile don't fire once the game resumes.
+        if (ns.coop.blocked(this)) {
+          if (ns.input.pressed('leave') || ns.input.pressed('back')) this.leaveCoop();
+          else ns.input.clear();
+          return;
+        }
+      }
+
+      if (this.state === STATES.JOIN) {
+        if (!this.mp) {
+          // Invite screen: ENTRAR asks for the name, then connects.
+          if (ns.input.pressed('confirm')) { ns.audio.enable(); this.mpIntent = 'guest'; this.openNameEntry(); }
+          else if (ns.input.pressed('back') || ns.input.pressed('leave')) this.leaveCoop();
+        } else if (ns.input.pressed('back') || ns.input.pressed('leave')) {
+          this.leaveCoop();
+        }
+        return;
+      }
+
+      if (this.state === STATES.PAIR) {
+        if (ns.input.pressed('back') || ns.input.pressed('leave')) this.leaveCoop();
+        return;
+      }
+
       if (this.state === STATES.MENU) {
         if (ns.input.pressed('ranking')) { this.openRanking(STATES.MENU); return; }
+        if (ns.input.pressed('duo')) {
+          ns.audio.enable();
+          this.mpIntent = 'host';
+          this.openNameEntry();
+          return;
+        }
         if (ns.input.anyPressed()) {
           ns.audio.enable();
           this.selIdx = ns.ships.order.indexOf(this.shipId);
@@ -371,7 +698,15 @@
       }
 
       if (this.state === STATES.CLEAR) {
-        if (ns.input.pressed('confirm')) this.continueAfterClear();
+        if (ns.input.pressed('confirm')) {
+          if (this.mp && this.mp.role === 'guest') this.requestAdvance();
+          else this.continueAfterClear();
+        }
+        return;
+      }
+
+      if (this.state === STATES.SELECT && this.mp) {
+        this.updateDuoSelect();
         return;
       }
 
@@ -401,6 +736,14 @@
         this.storyT += dt;
         const text = stage.story || '';
         const full = this.storyT * STORY_CPS >= text.length;
+        if (this.mp && this.mp.role === 'guest') {
+          // The host decides when the stage starts; we ask it to.
+          if (ns.input.anyPressed()) {
+            if (!full) this.storyT = text.length / STORY_CPS + 0.01;
+            else this.requestAdvance();
+          }
+          return;
+        }
         if (ns.input.anyPressed()) {
           if (!full) this.storyT = text.length / STORY_CPS + 0.01; // 1st key: reveal all text
           else this.beginIntro();                                  // 2nd key: start the stage
@@ -413,12 +756,14 @@
       }
 
       if (this.state === STATES.WIN) {
+        if (this.mp) { if (ns.input.pressed('confirm')) this.leaveCoop(); return; }
         if (ns.input.pressed('ranking')) { this.openRanking(STATES.WIN); return; }
         if (ns.input.anyPressed()) { ns.input.clear(); this.state = STATES.MENU; }
         return;
       }
 
       if (this.state === STATES.OVER) {
+        if (this.mp) { if (ns.input.pressed('confirm')) this.leaveCoop(); return; }
         if (ns.input.pressed('ranking')) { this.openRanking(STATES.OVER); return; }
         if (ns.input.pressed('confirm')) { ns.input.clear(); this.state = STATES.MENU; }
         return;
@@ -426,19 +771,25 @@
 
       if (this.state === STATES.INTRO) {
         this.introTime -= dt;
-        if (this.introTime <= 0) this.state = STATES.PLAY;
+        // Co-op guest: the host says when play starts.
+        if (this.introTime <= 0 && !(this.mp && this.mp.role === 'guest')) {
+          this.state = STATES.PLAY;
+          if (this.mp && this.mp.pendingPause) { this.mp.pendingPause = false; this.setPaused(true); }
+        }
         return;
       }
 
       // PLAY
-      if (ns.input.pressed('pause')) this.paused = !this.paused;
+      if (ns.input.pressed('pause')) this.setPaused(!this.paused);
+      if (this.mp && this.mp.role === 'guest') { ns.coopSync.guestPlay(this, dt); return; }
       if (this.paused) return;
 
       this.stageTime += dt;
 
-      this.player.update(dt, ns.input);
+      if (!this.dead) this.player.update(dt, ns.input);
+      if (this.partner) ns.coopSync.followPartner(this, dt); // co-op: guest's ship
 
-      if (ns.input.held('fire') && this.player.canFire()) {
+      if (!this.dead && ns.input.held('fire') && this.player.canFire()) {
         this.bullets.push(new ns.entities.Bullet(
           this.player.x + this.player.w / 2,
           this.player.y - 4,
@@ -464,6 +815,7 @@
       // event or an array of shots (e.g. Cage's fan, officers' spread).
       for (const boss of this.bosses) {
         if (!boss.alive) continue;
+        if (boss.role === 'aim' && this.partner) boss.target = this.aimTarget();
         const ev = boss.update(dt);
         if (ev) {
           const shots = Array.isArray(ev) ? ev : [ev];
@@ -490,12 +842,8 @@
               e.alive = false;
               b.alive = false;
               this.score += stage.pointsPerKill;
-              ns.entities.spawnExplosion(
-                this.particles,
-                e.x + e.w / 2, e.y + e.h / 2,
-                ns.sprites.PALETTES[this.stageIdx]
-              );
-              ns.audio.playExplode();
+              this.boom(e.x + e.w / 2, e.y + e.h / 2, ns.sprites.PALETTES[this.stageIdx], false);
+              this.sfx('explode');
               hit = true;
               break;
             }
@@ -507,45 +855,34 @@
               b.alive = false;
               boss.hit(b.x + b.w / 2, b.y);
               this.score += 50;
-              ns.entities.spawnExplosion(this.particles, b.x + b.w / 2, b.y, this.bossPalette(boss));
-              ns.audio.playExplode();
+              this.boom(b.x + b.w / 2, b.y, this.bossPalette(boss), false);
+              this.sfx('explode');
               if (!boss.alive) this.onBossDefeated(boss);
               break;
             }
           }
-        } else if (ns.entities.aabb(b, this.player)) {
-          b.alive = false;
-          this.lives -= 1;
-          this.flash = 0.35;
-          ns.audio.playHit();
-          this.buzz(60);
-          ns.entities.spawnExplosion(
-            this.particles,
-            this.player.x + this.player.w / 2,
-            this.player.y + this.player.h / 2,
-            ns.sprites.PALETTES[this.stageIdx]
-          );
-          if (this.lives <= 0) this.endGame(STATES.OVER);
+        } else {
+          const who = this.shipHitBy(b);
+          if (who) {
+            b.alive = false;
+            this.hurt(who, 0.35, 60, ns.sprites.PALETTES[this.stageIdx]);
+          }
         }
       }
 
-      // Beam vs player (BYD boss). Only one hit per firing window.
+      // Beam vs ships (BYD boss). Only one hit per ship per firing window.
       for (const boss of this.bosses) {
         if (!boss.alive) continue;
         const beamRect = boss.beamRect(this.h);
-        if (beamRect && !boss.beam.damaged && ns.entities.aabb(beamRect, this.player)) {
+        if (!beamRect) continue;
+        const beamPal = ['#FF1418', '#FFFFFF', '#FFA040'];
+        if (!boss.beam.damaged && !this.dead && ns.entities.aabb(beamRect, this.player)) {
           boss.beam.damaged = true;
-          this.lives -= 1;
-          this.flash = 0.45;
-          ns.audio.playHit();
-          this.buzz(90);
-          ns.entities.spawnExplosion(
-            this.particles,
-            this.player.x + this.player.w / 2,
-            this.player.y + this.player.h / 2,
-            ['#FF1418', '#FFFFFF', '#FFA040']
-          );
-          if (this.lives <= 0) this.endGame(STATES.OVER);
+          this.hurt('me', 0.45, 90, beamPal);
+        }
+        if (this.partner && !boss.beam.damagedP && !this.partnerDead && ns.entities.aabb(beamRect, this.partnerBox())) {
+          boss.beam.damagedP = true;
+          this.hurt('partner', 0.45, 90, beamPal);
         }
       }
 
@@ -554,8 +891,8 @@
       for (const p of this.particles) p.update(dt);
       this.particles = this.particles.filter(p => p.alive);
 
-      // Lose if enemies cross player line
-      if (this.grid.bottomY() >= this.player.y) this.endGame(STATES.OVER);
+      // Lose if enemies cross the (lowest living) ship's line
+      if (this.grid.bottomY() >= this.lowestShipY()) this.endGame(STATES.OVER);
 
       // Stage progression: clear wave -> spawn boss -> kill all bosses -> next stage
       if (this.grid.aliveCount() === 0 && this.state === STATES.PLAY) {
@@ -592,6 +929,11 @@
     }
 
     draw(t) {
+      this.drawScene(t);
+      if (ns.coop.blocked(this)) this.drawConnectionOverlay();
+    }
+
+    drawScene(t) {
       const ctx = this.ctx;
       const stage = ns.stages[this.stageIdx];
       ns.ui.begin(); // buttons are re-registered by whatever this frame draws
@@ -607,8 +949,12 @@
         return;
       }
 
+      if (this.state === STATES.PAIR) { this.drawPair(); return; }
+      if (this.state === STATES.JOIN) { this.drawJoin(); return; }
+
       if (this.state === STATES.SELECT) {
         this.drawSelect();
+        if (this.mp) this.drawDuoLobby();
         return;
       }
 
@@ -621,7 +967,12 @@
       if (this.state === STATES.CLEAR) { this.drawStageClear(stage); return; }
 
       if (this.state === STATES.PLAY || this.state === STATES.INTRO) {
-        this.player.draw(ctx);
+        if (!this.dead) this.player.draw(ctx);
+        if (this.partner && !this.partnerDead) {
+          this.partner.draw(ctx);
+          this.text(this.partnerName, this.partner.x + this.partner.w / 2,
+            this.partner.y + this.partner.h + 10, 11, 'rgba(255,255,255,0.55)');
+        }
         this.grid.draw(ctx);
         for (const boss of this.bosses) {
           if (!boss.alive) continue;
@@ -629,6 +980,7 @@
           boss.drawBeam(ctx, this.h);
         }
         for (const b of this.bullets) b.draw(ctx);
+        if (this.myBullets) for (const b of this.myBullets) b.draw(ctx); // co-op guest: own shots
         for (const p of this.particles) p.draw(ctx);
         this.drawHUD();
         if (this.reinforcements > 0) {
@@ -660,9 +1012,136 @@
       if (this.state === STATES.RANKING) { this.drawRanking(); return; }
     }
 
+    // -- Co-op drawing -----------------------------------------------------
+
+    // Host pairing screen: room code, QR of the invite link, NFC sticker writer.
+    drawPair() {
+      const ctx = this.ctx;
+      const cx = this.w / 2;
+      const oy = this.oy;
+      const mp = this.mp;
+      this.text('MODO DUPLA', cx, 46 + oy, 34, '#FFD400');
+      this.text('SALA', cx, 84 + oy, 13, '#888');
+      this.text(mp.code, cx, 116 + oy, 44, '#fff');
+
+      // QR of the invite URL, whole-pixel modules so it stays scannable.
+      const qr = ns.qr && ns.qr.bitmap(mp.url, this.phone ? 6 : 5);
+      let y = 150 + oy;
+      if (qr) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(qr, Math.round(cx - qr.width / 2), Math.round(y));
+        y += qr.width + 18;
+      }
+      this.text('iPhone: aponte a câmera para o QR ou encoste no adesivo NFC', cx, y, 13, '#aaa');
+      this.text(mp.url.replace(/^https?:\/\//, ''), cx, y + 22, 11, '#666');
+
+      const st = ns.net.status;
+      if (mp.error) {
+        this.text('sem conexão com o servidor: ' + mp.error, cx, y + 54, 14, '#FF6060');
+      } else {
+        const status = st === 'joined' ? 'aguardando o jogador 2…'
+          : st === 'reconnecting' ? 'reconectando…' : 'conectando…';
+        const blink = Math.floor(performance.now() / 500) % 2 === 0;
+        this.text(status, cx, y + 54, 16, blink ? '#3eff70' : '#2a9d4a');
+      }
+
+      let by = this.fb - 40;
+      this.button('VOLTAR' + this.kb('ESC'), cx, by, 260, 40, 'back');
+      if (/Android/i.test(navigator.userAgent)) {
+        // Phone-to-phone NFC through the companion Android app (HCE): it makes
+        // this phone act as an NFC tag holding the invite. A custom-scheme link
+        // does nothing if the app isn't installed (intent:// would open the
+        // Play Store and drop the room).
+        by -= 58 * this.S;
+        this.button('ENVIAR PELO APP NFC', cx, by, 300, 42, 'nfcapp', {
+          onPress: () => { location.href = 'axisnfc://share?url=' + encodeURIComponent(mp.url); }
+        });
+      }
+      if (ns.nfc && ns.nfc.supported) {
+        by -= 62 * this.S;
+        this.button(this.nfcBusy ? 'CANCELAR GRAVAÇÃO' : 'GRAVAR TAG NFC', cx, by, 300, 46, 'nfc',
+          { primary: true, onPress: () => this.nfcWrite() });
+        if (this.nfcMsg) this.text(this.nfcMsg, cx, by - 36 * this.S, 13, '#FFD45A');
+      }
+    }
+
+    // Guest: invite screen, then "connecting / waiting for the host".
+    drawJoin() {
+      const cx = this.w / 2;
+      const cy = this.h / 2;
+      const mp = this.mp;
+      this.text('CONVITE', cx, cy - 150, 40, '#FFD400');
+      this.text('SALA ' + (mp ? mp.code : this.inviteCode), cx, cy - 100, 26, '#fff');
+      if (!mp) {
+        this.text('alguém te chamou para jogar Axis Invaders em dupla', cx, cy - 56, 15, '#aaa');
+        this.button('ENTRAR' + this.kb('SPACE'), cx, cy + 20 * this.S, 260, 50, 'confirm', { primary: true, size: 22 });
+        this.button('AGORA NÃO', cx, cy + 90 * this.S, 260, 40, 'back');
+        return;
+      }
+      let msg, color = '#3eff70';
+      const waited = ns.coop.waitingForHost(this);
+      if (mp.full) { msg = 'sala ocupada por outro aparelho — tentando de novo…'; color = '#FFD45A'; }
+      else if (mp.error) { msg = 'sem conexão com o servidor: ' + mp.error; color = '#FF6060'; }
+      else if (ns.net.status !== 'joined') msg = ns.net.status === 'reconnecting' ? 'reconectando…' : 'conectando…';
+      else if (waited > 8) { msg = 'ninguém respondeu nesta sala — o convite pode ter expirado'; color = '#FFD45A'; }
+      else msg = 'chamando o anfitrião…';
+      this.text(msg, cx, cy - 40, 16, color);
+      this.button('VOLTAR AO MENU', cx, cy + 60 * this.S, 280, 42, 'leave');
+    }
+
+    // Co-op lobby info under the ship cards: partner's pick and readiness.
+    drawDuoLobby() {
+      const mp = this.mp;
+      const cx = this.w / 2;
+      const oy = this.oy;
+      this.text('SALA ' + mp.code + '   ·   VOCÊ + ' + (mp.peer ? mp.peer.name : '?'), cx, 132 + oy, 13, '#FFD45A');
+      let line;
+      if (!mp.peer) line = 'aguardando parceiro…';
+      else if (!mp.peer.ship) line = mp.peer.name + ' está escolhendo…';
+      else line = mp.peer.name + ': ' + mp.peer.ship + (mp.peer.ready ? '  ✓ PRONTO' : '  (escolhendo)');
+      this.text(line, cx, 470 + oy, 16, mp.peer && mp.peer.ready ? '#3eff70' : '#ddd');
+      if (mp.ready && !(mp.peer && mp.peer.ready)) {
+        this.text('aguardando ' + (mp.peer ? mp.peer.name : 'parceiro') + '…', cx, 586 + oy, 13, '#888');
+      }
+      this.button('SAIR', this.w - 60, 30 + oy, 90, 34, 'leave', { size: 14, fixedW: true });
+    }
+
+    // Partner disconnected / left: freeze everything behind this.
+    drawConnectionOverlay() {
+      const ctx = this.ctx;
+      const cx = this.w / 2;
+      const cy = this.h / 2;
+      const mp = this.mp;
+      ns.ui.begin(); // only this overlay's buttons are live
+      ctx.fillStyle = 'rgba(0,0,0,0.92)'; // opaque enough to hide a PAUSED screen underneath
+      ctx.fillRect(0, 0, this.w, this.h);
+      const who = (mp.peer && mp.peer.name) || this.partnerName || 'parceiro';
+      if (mp.displaced) {
+        this.text('OUTRO APARELHO ENTROU', cx, cy - 40, 30, '#FF6060');
+        this.text('no seu lugar enquanto você estava fora', cx, cy, 14, '#ddd');
+      } else if (mp.peerLeft) {
+        this.text(who + ' SAIU DA SALA', cx, cy - 40, 30, '#FF6060');
+        if (mp.role === 'host') this.text('se abrir o convite de novo, a partida continua', cx, cy, 14, '#ddd');
+      } else if (ns.net.status !== 'joined') {
+        this.text('SEM CONEXÃO', cx, cy - 40, 34, '#FF6060');
+        this.text('reconectando…', cx, cy, 16, '#ddd');
+      } else {
+        this.text('CONEXÃO PERDIDA', cx, cy - 40, 34, '#FF6060');
+        this.text('esperando ' + who + ' voltar…', cx, cy, 16, '#ddd');
+      }
+      this.button('VOLTAR AO MENU', cx, cy + 70 * this.S, 280, 44, 'leave');
+    }
+
     // Game over: a simple themed message, no ranking inline (R opens it).
     drawGameOver() {
       const cx = this.w / 2;
+      if (this.mp) {
+        this.text('GAME OVER', cx, this.h / 2 - 90, 58, '#FF3030');
+        this.text(this.playerName + ' & ' + this.partnerName + ' caíram juntos', cx, this.h / 2 - 28, 19, '#fff');
+        this.text(`SCORE DO TIME  ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 + 12, 18, '#aaa');
+        this.button('VOLTAR AO INÍCIO' + this.kb('SPACE'), cx, this.h / 2 + 80 * this.S, 320, 48, 'confirm', { primary: true, size: 20 });
+        return;
+      }
       this.text('GAME OVER', cx, this.h / 2 - 90, 58, '#FF3030');
       this.text('bata o ponto e tente novamente amanhã', cx, this.h / 2 - 28, 19, '#fff');
       this.text(`SCORE  ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 + 12, 18, '#aaa');
@@ -674,6 +1153,13 @@
     drawWin() {
       const cx = this.w / 2;
       const oy = this.oy;
+      if (this.mp) {
+        this.text('YOU WIN!', cx, this.h / 2 - 90, 50, '#FFD400');
+        this.text(this.playerName + ' & ' + this.partnerName + ' zeraram o jogo', cx, this.h / 2 - 40, 18, '#fff');
+        this.text(`SCORE DO TIME ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 - 8, 20, '#fff');
+        this.button('MENU' + this.kb('SPACE'), cx, this.h / 2 + 70 * this.S, 280, 44, 'confirm', { primary: true });
+        return;
+      }
       this.text('YOU WIN!', cx, 70 + oy, 50, '#FFD400');
       this.text(`${this.playerName}  ·  SCORE ${String(this.score).padStart(6, '0')}`, cx, 112 + oy, 20, '#fff');
       this.text('RANKING GERAL', cx, 152 + oy, 18, '#FFD400');
@@ -722,7 +1208,8 @@
     drawName() {
       const cx = this.w / 2;
       this.text('QUEM ESTÁ JOGANDO?', cx, 110, 34, '#fff');
-      this.text('seu nome vai para o ranking de cada fase que você concluir', cx, 150, 14, '#aaa');
+      this.text(this.mpIntent ? 'seu nome aparece para o parceiro (dupla não entra no ranking)'
+        : 'seu nome vai para o ranking de cada fase que você concluir', cx, 150, 14, '#aaa');
       this.button('VOLTAR' + this.kb('ESC'), cx, this.fb - 40, 220, 38, 'back');
     }
 
@@ -730,6 +1217,20 @@
     drawStageClear(stage) {
       const cx = this.w / 2;
       const oy = this.oy;
+      if (this.mp) {
+        // Co-op: team result only (no ranking in co-op for now).
+        const last = this.stageIdx >= ns.stages.length - 1;
+        this.text(`FASE ${this.stageIdx + 1} CONCLUÍDA`, cx, this.h / 2 - 120, 38, '#FFD400');
+        this.text(stage.name, cx, this.h / 2 - 80, 18, '#fff');
+        this.text(this.playerName + ' & ' + this.partnerName, cx, this.h / 2 - 36, 17, '#ddd');
+        this.text(`PONTOS ${String(this.clearStageScore).padStart(6, '0')}  ·  TEMPO ${this.fmtTime(this.clearStageTime)}`,
+          cx, this.h / 2 - 8, 16, '#ddd');
+        this.text(`SCORE DO TIME ${String(this.score).padStart(6, '0')}`, cx, this.h / 2 + 22, 16, '#aaa');
+        if (this.advSent) this.text('aguardando ' + this.partnerName + '…', cx, this.h / 2 + 52, 13, '#888');
+        this.button((last ? 'FINALIZAR' : 'CONTINUAR') + this.kb('SPACE'), cx, this.h / 2 + 100 * this.S, 280, 44, 'confirm',
+          { primary: true, size: 20 });
+        return;
+      }
       this.text(`FASE ${this.stageIdx + 1} CONCLUÍDA`, cx, 54 + oy, 38, '#FFD400');
       this.text(stage.name, cx, 92 + oy, 18, '#fff');
       this.text(`${this.playerName}  ·  PONTOS ${String(this.clearStageScore).padStart(6, '0')}  ·  TEMPO ${this.fmtTime(this.clearStageTime)}`,
@@ -803,8 +1304,11 @@
       this.text('AXIS INVADERS', this.w / 2, this.h / 2 - 90, 60, '#fff');
       this.text('Beware of the dangers lurking about', this.w / 2, this.h / 2 - 40, 16, '#888');
       this.text('Nicholas Cage  -  BYD no trânsito  -  Samba Agregado', this.w / 2, this.h / 2 + 0, 16, '#aaa');
-      this.button('JOGAR' + this.kb('SPACE'), this.w / 2, this.h / 2 + 70 * this.S, 260, 48, 'confirm', { primary: true, size: 22 });
-      this.button('RANKING' + this.kb('R'), this.w / 2, this.h / 2 + 128 * this.S, 260, 40, 'ranking');
+      // Spaced to stay clear of the keyboard help line below, also on a
+      // phone held sideways (600 tall with enlarged buttons).
+      this.button('JOGAR' + this.kb('SPACE'), this.w / 2, this.h / 2 + 60 * this.S, 260, 48, 'confirm', { primary: true, size: 22 });
+      this.button('2 JOGADORES' + this.kb('2'), this.w / 2, this.h / 2 + 114 * this.S, 260, 40, 'duo');
+      this.button('RANKING' + this.kb('R'), this.w / 2, this.h / 2 + 166 * this.S, 260, 40, 'ranking');
       if (!this.touchMode) {
         this.text('arrows / WASD = move    Space = fire    P = pause', this.w / 2, this.fb - 40, 13, '#666');
       }
@@ -857,7 +1361,8 @@
         this.drawStatBar('FIRE',  cardX + 20, cardY + 215, cardW - 40, bars[id].fireRate);
       }
 
-      this.button('LANÇAR' + this.kb('SPACE'), this.w / 2, 530 + oy, 280, 50, 'confirm', { primary: true, size: 22 });
+      const label = !this.mp ? 'LANÇAR' : (this.mp.ready ? 'PRONTO ✓' : 'PRONTO');
+      this.button(label + this.kb('SPACE'), this.w / 2, 530 + oy, 280, 50, 'confirm', { primary: true, size: 22 });
     }
 
     drawStatBar(label, x, y, w, ratio) {
@@ -931,7 +1436,9 @@
       }
 
       // Prompt once the text is fully revealed.
-      if (full && (Math.floor(performance.now() / 450) % 2 === 0)) {
+      if (this.advSent) {
+        this.text('aguardando ' + this.partnerName + '…', cx, this.fb - 24, 15, '#888');
+      } else if (full && (Math.floor(performance.now() / 450) % 2 === 0)) {
         this.text(this.touchMode ? 'toque para continuar  ▸' : 'press any key  ▸', cx, this.fb - 24, 15, accent);
       }
     }
@@ -966,6 +1473,14 @@
       const ty = barH / 2;
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(0, 0, this.w, barH);
+      if (this.partner) {
+        // Co-op: partner's lives under the bar; our own stay in the usual spot.
+        const n = Math.max(0, this.partnerLives);
+        const hearts = '♥'.repeat(n) + '·'.repeat(Math.max(0, 3 - n));
+        this.text(this.partnerName + ' ' + hearts, this.w - 16, barH + 14, 12,
+          this.partnerDead ? '#777' : '#ccc', 'right');
+        if (this.dead) this.text('você caiu · volta na próxima fase', this.w / 2, this.h * 0.62, 16, '#FF8080');
+      }
       this.text(`SCORE ${String(this.score).padStart(5, '0')}`, 16, ty, 16, '#fff', 'left');
       this.text(`STAGE ${this.stageIdx + 1}/${ns.stages.length}`, this.w / 2, ty, 16, '#fff');
       const lives = '♥'.repeat(Math.max(0, this.lives)) +
@@ -1007,7 +1522,7 @@
       ctx.lineWidth = 2;
       ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
       this.text(label, cx, cy + 1, opts.size || 18, primary ? '#FFD400' : '#ddd');
-      ns.ui.add({ x, y, w, h }, action, opts.payload);
+      ns.ui.add({ x, y, w, h }, action, opts.payload, opts.onPress);
     }
 
     // Key hint suffix shown only when the player is using the keyboard.
