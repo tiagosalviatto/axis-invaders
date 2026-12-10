@@ -311,7 +311,13 @@
         game.clearStageScore = +p.clear.score;
         game.clearStageTime = +p.clear.time;
       }
-      if (game.state !== st.CLEAR) { ns.input.clear(); game.state = st.CLEAR; game.advSent = false; }
+      if (game.state !== st.CLEAR) {
+        ns.input.clear();
+        game.state = st.CLEAR;
+        game.advSent = false;
+        ns.audio.playClear();
+        ns.juice.vibrate([20, 50, 20, 50, 40]);
+      }
     } else if (p.st === 'over' || p.st === 'win') {
       if (game.state !== p.st) game.endGame(p.st);
     }

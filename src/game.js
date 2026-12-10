@@ -16,6 +16,12 @@
   const PHONE_TEXT = 1.35;  // multiplier for small text (< 22px)
   const PHONE_UI = 1.3;     // multiplier for button size and button spacing
 
+  // Sound-effect names used by sfx() (also relayed to the co-op guest).
+  const SFX_PLAY = {
+    explode: 'playExplode', hit: 'playHit', bossHit: 'playBossHit',
+    bossDown: 'playBossDown', clear: 'playClear'
+  };
+
   // The Android app (game + NFC invite), published next to the game.
   const APK_URL = 'https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk';
 
@@ -175,6 +181,8 @@
       this.fxQueue = [];   // co-op host: effects for the next snapshot
       this.myBullets = (this.mp && this.mp.role === 'guest') ? [] : null; // co-op guest: own shots
       this.bosses.length = 0;
+      ns.juice.reset();
+      this.shownScore = this.score; // the HUD counter starts the stage caught up
       this.policePhase2 = false;
       this.reinforcements = 0;
       this.bullets.length = 0;
@@ -332,6 +340,10 @@
     onBossDefeated(boss) {
       this.boom(boss.x + boss.w / 2, boss.y + boss.h / 2, ['#FFD400', '#FF3030', '#FFFFFF', '#FFA040'], true);
       this.score += 200;
+      this.popup(boss.x + boss.w / 2, boss.y + boss.h / 2, '+200', '#FFFFFF');
+      this.sfx('bossDown');
+      ns.juice.freeze(0.12);           // the big beat: a short freeze...
+      ns.juice.vibrate([40, 30, 90]);  // ...felt in the hand on Android
       this.flash = 0.25;
       if (boss.behaviorKey === 'police' && !this.policePhase2) {
         this.policePhase2 = true;
@@ -359,16 +371,25 @@
       return { x: p.tx != null ? p.tx : p.x, y: p.ty != null ? p.ty : p.y, w: p.w, h: p.h };
     }
 
+    // Explosion particles + camera kick (big = boss down). The guest replays
+    // both from the same effect message.
     boom(x, y, palette, big) {
       if (big) ns.entities.spawnBigExplosion(this.particles, x, y, palette);
       else ns.entities.spawnExplosion(this.particles, x, y, palette);
+      ns.juice.shake(big ? 0.9 : 0.08);
       this.fx('x', Math.round(x), Math.round(y), palette.filter(c => !!c), big ? 1 : 0);
     }
 
     sfx(name) {
-      if (name === 'explode') ns.audio.playExplode();
-      else if (name === 'hit') ns.audio.playHit();
+      const fn = SFX_PLAY[name];
+      if (fn) ns.audio[fn]();
       this.fx('s', name);
+    }
+
+    // Points floating up where they were earned (mirrored on the guest).
+    popup(x, y, text, color) {
+      ns.juice.popup(x, y, text, color);
+      this.fx('p', Math.round(x), Math.round(y), text, color || '');
     }
 
     // Which ship (if any) an enemy shot touches: 'me', 'partner' or null.
@@ -389,9 +410,12 @@
         this.lives -= 1;
         this.flash = flash;
         this.buzz(buzzMs);
+        ns.juice.shake(0.55);   // getting hit must be felt...
+        ns.juice.freeze(0.07);  // ...and read: a brief freeze on the impact
       } else {
         this.partnerLives -= 1;
-        this.fx('hurt', flash, buzzMs); // the guest flashes/vibrates on its phone
+        ns.juice.shake(0.2);    // the partner's hit is felt, more softly
+        this.fx('hurt', flash, buzzMs); // the guest flashes/shakes/vibrates on its phone
       }
       if (!this.mp) {
         if (this.lives <= 0) this.endGame(STATES.OVER);
@@ -586,6 +610,8 @@
     // Stage just cleared: save its result to that stage's board and show it.
     enterStageClear() {
       ns.input.clear(); // Space held while firing must not skip this screen
+      ns.audio.playClear();
+      ns.juice.vibrate([20, 50, 20, 50, 40]);
       const stage = ns.stages[this.stageIdx];
       this.clearStageScore = Math.max(0, this.score - this.stageScoreStart);
       this.clearStageTime = Math.max(0.1, this.stageTimes[this.stageTimes.length - 1] || 0);
@@ -609,6 +635,7 @@
 
     update(dt) {
       const stage = ns.stages[this.stageIdx];
+      ns.juice.update(dt);
 
       // Android app: this phone acts as an NFC tag holding the invite only
       // while the pairing screen is up.
@@ -766,6 +793,7 @@
       if (ns.input.pressed('pause')) this.setPaused(!this.paused);
       if (this.mp && this.mp.role === 'guest') { ns.coopSync.guestPlay(this, dt); return; }
       if (this.paused) return;
+      if (ns.juice.frozen()) return; // hitstop: the world holds still for a beat
 
       this.stageTime += dt;
 
@@ -825,8 +853,12 @@
               e.alive = false;
               b.alive = false;
               this.score += stage.pointsPerKill;
+              ns.juice.flash(e.bitmap, e.x, e.y);               // white "hit frame"
+              this.fx('g', Math.round(e.x), Math.round(e.y), e.type);
               this.boom(e.x + e.w / 2, e.y + e.h / 2, ns.sprites.PALETTES[this.stageIdx], false);
+              this.popup(e.x + e.w / 2, e.y, '+' + stage.pointsPerKill);
               this.sfx('explode');
+              ns.juice.vibrate(12);
               hit = true;
               break;
             }
@@ -839,7 +871,8 @@
               boss.hit(b.x + b.w / 2, b.y);
               this.score += 50;
               this.boom(b.x + b.w / 2, b.y, this.bossPalette(boss), false);
-              this.sfx('explode');
+              this.popup(b.x + b.w / 2, b.y, '+50', '#FFB060');
+              this.sfx(boss.alive ? 'bossHit' : 'explode');
               if (!boss.alive) this.onBossDefeated(boss);
               break;
             }
@@ -950,6 +983,9 @@
       if (this.state === STATES.CLEAR) { this.drawStageClear(stage); return; }
 
       if (this.state === STATES.PLAY || this.state === STATES.INTRO) {
+        // World layer shakes with the camera; the HUD below stays steady.
+        ctx.save();
+        ns.juice.applyShake(ctx, this.w, this.h);
         if (!this.dead) this.player.draw(ctx);
         if (this.partner && !this.partnerDead) {
           this.partner.draw(ctx);
@@ -965,6 +1001,8 @@
         for (const b of this.bullets) b.draw(ctx);
         if (this.myBullets) for (const b of this.myBullets) b.draw(ctx); // co-op guest: own shots
         for (const p of this.particles) p.draw(ctx);
+        ns.juice.draw(ctx, this);
+        ctx.restore();
         this.drawHUD();
         if (this.reinforcements > 0) {
           this.text('REFORÇOS!', this.w / 2, this.h * 0.42, 46, '#FF3030');
@@ -1472,7 +1510,16 @@
           this.partnerDead ? '#777' : '#ccc', 'right');
         if (this.dead) this.text('você caiu · volta na próxima fase', this.w / 2, this.h * 0.62, 16, '#FF8080');
       }
-      this.text(`SCORE ${String(this.score).padStart(5, '0')}`, 16, ty, 16, '#fff', 'left');
+      // The score counts up to its value (yellow while counting) instead of jumping.
+      const now = performance.now();
+      const hdt = Math.min(0.05, (now - (this.hudAt || now)) / 1000);
+      this.hudAt = now;
+      if (this.shownScore == null || this.shownScore > this.score) this.shownScore = this.score;
+      else if (this.shownScore < this.score) {
+        this.shownScore += Math.ceil((this.score - this.shownScore) * Math.min(1, hdt * 10));
+      }
+      const counting = this.shownScore < this.score;
+      this.text(`SCORE ${String(this.shownScore).padStart(5, '0')}`, 16, ty, 16, counting ? '#FFD400' : '#fff', 'left');
       this.text(`STAGE ${this.stageIdx + 1}/${ns.stages.length}`, this.w / 2, ty, 16, '#fff');
       const lives = '♥'.repeat(Math.max(0, this.lives)) +
                     '·'.repeat(Math.max(0, 3 - this.lives));

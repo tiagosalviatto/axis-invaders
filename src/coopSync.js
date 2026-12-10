@@ -34,6 +34,12 @@
   const r1 = (v) => Math.round(v * 10) / 10;
   const num = (v) => typeof v === 'number' && isFinite(v);
 
+  // Sound effects the host may ask the guest to play (fx 's').
+  const SOUNDS = {
+    explode: 'playExplode', hit: 'playHit', bossHit: 'playBossHit',
+    bossDown: 'playBossDown', clear: 'playClear'
+  };
+
   function S() { return ns.STATES; }
   function isHost(game) { return game.mp && game.mp.role === 'host'; }
   function lagSeconds() { const a = ns.net.stats.rttAvg; return a ? Math.min(0.25, a / 2000) : 0; }
@@ -251,17 +257,34 @@
     switch (f[0]) {
       case 'x': // explosion: x, y, palette, big
         if (!num(f[1]) || !num(f[2]) || !Array.isArray(f[3])) break;
-        if (f[4]) ns.entities.spawnBigExplosion(game.particles, f[1], f[2], f[3]);
-        else ns.entities.spawnExplosion(game.particles, f[1], f[2], f[3]);
+        if (f[4]) {
+          ns.entities.spawnBigExplosion(game.particles, f[1], f[2], f[3]);
+          ns.juice.shake(0.9);
+          ns.juice.vibrate([40, 30, 90]);
+        } else {
+          ns.entities.spawnExplosion(game.particles, f[1], f[2], f[3]);
+          ns.juice.shake(0.08);
+        }
         break;
-      case 's': // sound
-        if (f[1] === 'explode') ns.audio.playExplode();
-        else if (f[1] === 'hit') ns.audio.playHit();
+      case 'g': { // enemy hit frame (white silhouette)
+        const bmp = game.sprites && game.sprites.enemies && game.sprites.enemies[f[3] | 0];
+        if (bmp && num(f[1]) && num(f[2])) ns.juice.flash(bmp, f[1], f[2]);
+        ns.juice.vibrate(12);
         break;
+      }
+      case 'p': // floating points
+        if (num(f[1]) && num(f[2]) && typeof f[3] === 'string') ns.juice.popup(f[1], f[2], f[3].slice(0, 8), f[4] || undefined);
+        break;
+      case 's': { // sound
+        const fn = SOUNDS[f[1]];
+        if (fn) ns.audio[fn]();
+        break;
+      }
       case 'fl': if (num(f[1])) game.flash = Math.max(game.flash, f[1]); break;
       case 'rf': if (num(f[1])) game.reinforcements = f[1]; break;
       case 'hurt': // we were hit (host decided)
         if (num(f[1])) game.flash = Math.max(game.flash, f[1]);
+        ns.juice.shake(0.55);
         game.buzz(f[2]);
         break;
     }

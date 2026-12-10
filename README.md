@@ -177,7 +177,12 @@ sem isso, celulares podem misturar arquivos velhos e novos.
 - HTML5 Canvas + JavaScript puro (sem frameworks, build ou dependências).
 - Sprites de inimigos/projéteis gerados por código a partir de uma mini-DSL de grade em texto;
   arte dos chefes em PNG (gerada no PixeLab) com *fallback* procedural.
-- SFX sintetizados via WebAudio (nenhum arquivo de áudio embarcado).
+- SFX gerados por código com a [ZzFX](https://github.com/KilledByAPixel/ZzFX) (MIT, ~1 KB,
+  `src/vendor/zzfx.js`): cada efeito é renderizado uma vez, em algumas variações de tom, e só
+  reproduzido depois — nenhum arquivo de áudio embarcado. Trilhas das fases via WebAudio.
+- *Game feel* (`src/juice.js`): tremor de tela por "trauma" (Eiserloh, GDC 2016), pausa curta no
+  impacto, flash branco no inimigo atingido, recuo da nave, pontos subindo, placar que conta e
+  vibração no Android. O tremor some se o celular pedir "reduzir movimento".
 - Input por **ações** (teclado, mouse e toque alimentam a mesma camada) via Pointer Events;
   botões desenhados no próprio canvas.
 - No celular, canvas em retrato com a resolução real da tela (até 2×); *web app manifest*

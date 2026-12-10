@@ -73,11 +73,50 @@
     osc.stop(t0 + dur);
   }
 
+  // -- Sound effects (ZzFX, src/vendor/zzfx.js) -----------------------------
+  // Each effect is a ZzFX parameter list (volume, randomness, frequency,
+  // attack, sustain, release, shape, shapeCurve, slide, deltaSlide,
+  // pitchJump, pitchJumpTime, repeatTime, noise, modulation, bitCrush, delay,
+  // sustainVolume, decay, tremolo). Shapes: 0 sine, 1 triangle, 2 saw,
+  // 3 tan, 4 noise, 5 square.
+  const SFX = {
+    shoot:    [0.32, 0.06, 980, 0, 0.012, 0.07, 1, 1.6, -42],                       // short descending zap
+    explode:  [0.75, 0.12, 110, 0.004, 0.04, 0.26, 4, 1.3, -1, 0, 0, 0, 0, 1.1, 0, 0.25, 0, 0.6, 0.05],
+    hurt:     [0.95, 0.04, 240, 0.004, 0.06, 0.32, 2, 2.2, -14, 0, 0, 0, 0, 0.7, 0, 0.45, 0, 0.5],
+    bossHit:  [0.45, 0.12, 420, 0, 0.012, 0.07, 4, 1, 0, 0, 0, 0, 0, 0.35, 0, 0.2],
+    bossDown: [1.25, 0.04, 68, 0.02, 0.35, 1.0, 4, 2.6, -1.4, 0, 0, 0, 0, 1.9, 0, 0.6, 0.12, 0.5, 0.2],
+    clear:    [0.55, 0, 523, 0.01, 0.1, 0.22, 1, 1, 0, 0, 262, 0.09, 0.18, 0, 0, 0, 0.06] // rising arpeggio
+  };
+  // A few renders per effect (each with its own random pitch), so repeated
+  // shots don't sound identical; rendering happens once, playback is cheap.
+  const VARIANTS = 3;
+  const cache = Object.create(null);
+
+  function sfx(name) {
+    const a = ensure();
+    if (!a || typeof zzfxBuffer !== 'function') return;
+    const list = cache[name] || (cache[name] = []);
+    let buf;
+    if (list.length < VARIANTS) {
+      buf = zzfxBuffer(a, ...SFX[name]);
+      list.push(buf);
+    } else {
+      buf = list[(Math.random() * list.length) | 0];
+    }
+    const src = a.createBufferSource();
+    src.buffer = buf;
+    src.connect(a.destination);
+    src.start();
+  }
+
   ns.audio = {
     enable: ensure,
-    playShoot: () => tone(820, 200, 0.06, 'square', 0.25),
-    playHit: () => noise(0.08, 0.3),
-    playExplode: () => noise(0.25, 0.35, 800),
+    playShoot: () => sfx('shoot'),
+    playHit: () => sfx('hurt'),
+    playExplode: () => sfx('explode'),
+    playBossHit: () => sfx('bossHit'),
+    playBossDown: () => sfx('bossDown'),
+    playClear: () => sfx('clear'),
     playStageMotif: (stageIdx) => {
       const a = ensure();
       if (!a) return;

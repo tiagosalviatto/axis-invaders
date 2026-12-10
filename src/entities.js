@@ -58,10 +58,12 @@
       if (this.y < this.yMin) this.y = this.yMin;
       if (this.y > this.yMax) this.y = this.yMax;
       this.cooldown -= dt;
+      if (this.recoil > 0) this.recoil = Math.max(0, this.recoil - dt * 40);
     }
     canFire() { return this.cooldown <= 0; }
-    fire() { this.cooldown = this.cooldownMax; }
-    draw(ctx) { ctx.drawImage(this.bitmap, this.x, this.y); }
+    // Firing kicks the ship down a few px; it springs back within ~0.1 s.
+    fire() { this.cooldown = this.cooldownMax; this.recoil = 3; }
+    draw(ctx) { ctx.drawImage(this.bitmap, this.x, this.y + (this.recoil || 0)); }
   }
 
   class Bullet {
