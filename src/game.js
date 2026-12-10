@@ -4,7 +4,7 @@
   const STATES = {
     MENU: 'menu', SELECT: 'select', NAME: 'name', STORY: 'story', INTRO: 'intro',
     PLAY: 'play', CLEAR: 'clear', OVER: 'over', WIN: 'win', RANKING: 'ranking',
-    PAIR: 'pair',  // co-op host: room code + QR + NFC, waiting for player 2
+    PAIR: 'pair',  // co-op host: room code + QR + NFC app, waiting for player 2
     JOIN: 'join'   // co-op guest: invite screen, then connecting to the host
   };
 
@@ -102,8 +102,6 @@
       this.dead = false;        // co-op: out of lives, watching until the next stage
       this.partnerDead = false;
       this.advSent = false;     // guest asked the host to advance this screen
-      this.nfcMsg = '';
-      this.nfcBusy = false;
 
       this.nameEl = document.getElementById('nameEntry');
       this.nameInput = document.getElementById('nameInput');
@@ -231,7 +229,6 @@
     // Both phones are in the room: pick ships (SELECT, co-op flavor).
     enterDuoSelect() {
       ns.input.clear();
-      if (ns.nfc) ns.nfc.abort(); // the sticker isn't needed anymore
       this.selIdx = Math.max(0, ns.ships.order.indexOf(this.shipId));
       this.mp.ready = false;
       this.state = STATES.SELECT;
@@ -307,28 +304,6 @@
         if (this.state !== STATES.PLAY) { mp.pendingPause = on; return; }
       }
       if (this.state === STATES.PLAY) this.paused = on;
-    }
-
-    // Web NFC write of the room link. Runs inside the tap itself (Chrome only
-    // allows NFC from a user gesture), hence a button callback, not update().
-    nfcWrite() {
-      if (!this.mp || this.state !== STATES.PAIR) return;
-      if (this.nfcBusy) { ns.nfc.abort(); return; }
-      this.nfcBusy = true;
-      this.nfcMsg = 'encoste o adesivo NFC atrás do celular…';
-      ns.nfc.writeUrl(this.mp.url).then(() => {
-        this.nfcMsg = 'tag gravada ✓ agora o iPhone encosta no adesivo';
-        this.buzz(80);
-      }).catch((e) => {
-        const why = {
-          denied: 'permissão de NFC negada',
-          'nfc-off': 'ligue o NFC nas configurações do Android',
-          timeout: 'nenhum adesivo encostado, tente de novo',
-          aborted: 'gravação cancelada',
-          unsupported: 'sem NFC neste celular, ou adesivo incompatível'
-        };
-        this.nfcMsg = why[e.code] || ('não consegui gravar: ' + ((e.cause && e.cause.message) || e.message));
-      }).finally(() => { this.nfcBusy = false; });
     }
 
     // Award completion + speed bonuses for the stage just cleared and record
@@ -1014,7 +989,8 @@
 
     // -- Co-op drawing -----------------------------------------------------
 
-    // Host pairing screen: room code, QR of the invite link, NFC sticker writer.
+    // Host pairing screen: room code, QR of the invite link and, on Android,
+    // the button that hands the invite to the NFC app (phone-to-phone).
     drawPair() {
       const ctx = this.ctx;
       const cx = this.w / 2;
@@ -1032,7 +1008,7 @@
         ctx.drawImage(qr, Math.round(cx - qr.width / 2), Math.round(y));
         y += qr.width + 18;
       }
-      this.text('iPhone: aponte a câmera para o QR ou encoste no adesivo NFC', cx, y, 13, '#aaa');
+      this.text('iPhone: aponte a câmera para o QR ou encoste no celular (app NFC)', cx, y, 13, '#aaa');
       this.text(mp.url.replace(/^https?:\/\//, ''), cx, y + 22, 11, '#666');
 
       const st = ns.net.status;
@@ -1052,16 +1028,11 @@
         // this phone act as an NFC tag holding the invite. A custom-scheme link
         // does nothing if the app isn't installed (intent:// would open the
         // Play Store and drop the room).
-        by -= 58 * this.S;
-        this.button('ENVIAR PELO APP NFC', cx, by, 300, 42, 'nfcapp', {
+        by -= 62 * this.S;
+        this.button('ENVIAR PELO APP NFC', cx, by, 300, 46, 'nfcapp', {
+          primary: true,
           onPress: () => { location.href = 'axisnfc://share?url=' + encodeURIComponent(mp.url); }
         });
-      }
-      if (ns.nfc && ns.nfc.supported) {
-        by -= 62 * this.S;
-        this.button(this.nfcBusy ? 'CANCELAR GRAVAÇÃO' : 'GRAVAR TAG NFC', cx, by, 300, 46, 'nfc',
-          { primary: true, onPress: () => this.nfcWrite() });
-        if (this.nfcMsg) this.text(this.nfcMsg, cx, by - 36 * this.S, 13, '#FFD45A');
       }
     }
 

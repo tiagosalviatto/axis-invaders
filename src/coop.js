@@ -55,7 +55,6 @@
     const code = ns.net.newCode();
     game.mp = newMp('host', code);
     game.state = S().PAIR;
-    game.nfcMsg = '';
     const mp = game.mp;
 
     listen(game, 'hello', (p) => {
@@ -227,7 +226,6 @@
     ns.net.send('bye', {});
     mp.unsub.forEach(fn => fn());
     ns.net.close();
-    if (ns.nfc) ns.nfc.abort();
     game.mp = null;
     clearInviteUrl();
   }

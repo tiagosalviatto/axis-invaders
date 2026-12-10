@@ -1,6 +1,6 @@
-# Axis NFC Bridge (spike)
+# Axis NFC Bridge
 
-App Android mínimo que faz o celular se passar por uma tag NFC (Type 4, via HCE) com o link da sala, para descobrir se o iPhone abre esse link sozinho quando encosta.
+App Android mínimo que faz o celular se passar por uma tag NFC (Type 4, via HCE) com o link da sala do modo dupla, para o iPhone abrir o convite ao encostar. **Testado e funcionando** (Android → iPhone, dez/2026); veja o resultado no fim deste arquivo.
 
 ## O que instalar
 
@@ -118,8 +118,9 @@ Se o banner não aparecer:
 
 ## Resultado do teste
 
-Anote: modelo e versão do iOS do iPhone, a linha "Aparelho" do app, quantos acertos em 3 tentativas e um trecho do logcat.
+**2026-12-10: funcionou.** Com o app aberto no Android (via **ENVIAR PELO APP NFC** no jogo
+publicado), o iPhone encostado abriu o convite da sala no Safari e a partida em dupla começou.
 
-- [ ] Funciona em segundo plano (o banner aparece sozinho)
-- [ ] Só pelo leitor da Central de Controle
-- [ ] Não funciona
+Ainda a registrar, para futuros testes: modelo do Android e a linha "Aparelho" do app, modelo
+e versão do iOS do iPhone, se o aviso apareceu sozinho ou só pelo leitor da Central de
+Controle, e quantos acertos em 3 tentativas.

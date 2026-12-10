@@ -1,7 +1,7 @@
 # Modo dupla: guia de teste nos celulares
 
 **Para que serve:** jogar com o Android (quem cria a sala) e o iPhone (quem entra) na mesma
-partida, convidando por QR code, por adesivo NFC ou encostando um celular no outro.
+partida, convidando por QR code ou encostando um celular no outro (NFC).
 
 Tudo pelo site publicado: **https://tiagosalviatto.github.io/axis-invaders/**
 (acrescente `?net` ao endereço para ver no topo a conexão: `joined`, latência, mensagens/s).
@@ -54,15 +54,9 @@ dois celulares e a versão do iOS.
 2. iPhone: **Câmera** apontada para o QR → tocar no link → **ENTRAR** → nome.
 3. Os dois escolhem a nave e tocam **PRONTO**.
 
-## 3. Convite por adesivo NFC (sem app, precisa de um adesivo NTAG213/215)
-
-1. Android, na tela MODO DUPLA: tocar **GRAVAR TAG NFC** e encostar o adesivo atrás do celular.
-   **Esperado:** "tag gravada ✓" (na 1ª vez o Chrome pede permissão de NFC).
-2. iPhone desbloqueado encosta no adesivo → aviso → Safari abre o convite.
-
 ---
 
-## 4. O que conferir durante a partida
+## 3. O que conferir durante a partida
 
 | # | Ação | Resultado esperado |
 |---|---|---|

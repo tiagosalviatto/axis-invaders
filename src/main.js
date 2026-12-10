@@ -44,7 +44,7 @@
     const game = new ns.Game(canvas);
     ns.game = game; // exposed for debugging / preview inspection
 
-    // Opened from a co-op invite (QR / NFC sticker): go straight to it.
+    // Opened from a co-op invite (QR code / NFC app): go straight to it.
     const invite = ns.net.codeFromLocation();
     if (invite) game.openInvite(invite);
     let lastT = performance.now();

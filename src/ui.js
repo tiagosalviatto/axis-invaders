@@ -10,8 +10,8 @@
   function begin() { buttons = []; }
 
   // `onPress` (optional) runs synchronously inside the `click` event instead of
-  // queueing the action: for APIs that need a user gesture (Web NFC, opening
-  // another app). A touch pointerdown doesn't count as one; click does.
+  // queueing the action: for things that need a user gesture (opening another
+  // app, e.g. the NFC app). A touch pointerdown doesn't count as one; click does.
   function add(rect, action, payload, onPress) {
     buttons.push({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, action, payload, onPress });
   }
