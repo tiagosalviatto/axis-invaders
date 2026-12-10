@@ -126,3 +126,51 @@ html.touch #nameEntry { top: 22%; transform: translate(-50%, 0); }
 }
 
 #nameSave:hover { background: #ffe04d; }
+
+/* ---- Retro TV look (src/crt.js toggles html.crt) ----------------------------
+   A static layer over the canvas: soft scanlines every 3 CSS px and darker
+   corners. Composited by the browser, so the game loop pays nothing for it.
+   The scanline is a soft ramp, not a hard 1px line, so phones with fractional
+   pixel ratios (2.625, 2.75...) don't show moire bands. */
+#screen {
+  position: relative;
+  width: fit-content;
+  margin: 0 auto;
+  line-height: 0;
+}
+html.touch #screen { flex: none; }
+
+#crt {
+  display: none;
+  position: absolute;
+  inset: 2px;                 /* inside the desktop border */
+  pointer-events: none;
+}
+html.touch #crt { inset: 0; }
+html.crt #crt {
+  display: block;
+  background:
+    radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 62%, rgba(0,0,0,0.38) 100%),
+    repeating-linear-gradient(180deg,
+      rgba(0,0,0,0) 0px, rgba(0,0,0,0) 1.2px,
+      rgba(0,0,0,0.17) 2.1px, rgba(0,0,0,0) 3px);
+}
+
+/* Switch-on at page load: a bright line that widens, then opens up and fades. */
+html.crt-boot #screen { animation: crt-boot 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html.crt-boot #crt::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  animation: crt-glow 0.55s ease-out both;
+}
+@keyframes crt-boot {
+  0%   { transform: scale(0.5, 0.004); }
+  35%  { transform: scale(1, 0.004); }
+  100% { transform: none; }
+}
+@keyframes crt-glow {
+  0%, 35% { opacity: 0.85; }
+  100%    { opacity: 0; }
+}

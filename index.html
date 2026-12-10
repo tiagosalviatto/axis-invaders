@@ -7,7 +7,7 @@
   <!-- ?v= forces browsers to fetch matching versions of every file after a
        release (GitHub Pages lets them cache each file for 10 minutes, which
        otherwise mixes old and new files). Bump it on every release. -->
-  <link rel="stylesheet" href="styles.css?v=20261210r">
+  <link rel="stylesheet" href="styles.css?v=20261210s">
 
   <!-- Install to home screen: opens fullscreen like an app -->
   <link rel="manifest" href="manifest.json">
@@ -20,8 +20,12 @@
   <meta name="apple-mobile-web-app-title" content="Axis Invaders">
 </head>
 <body>
-  <canvas id="game" width="800" height="600"></canvas>
-  <div id="hint">&larr; &uarr; &darr; &rarr; / WASD : mover &nbsp;&middot;&nbsp; Space : atirar / confirmar &nbsp;&middot;&nbsp; R : ranking &nbsp;&middot;&nbsp; P : pausa</div>
+  <!-- #crt: retro TV layer over the game (src/crt.js); clicks pass through it. -->
+  <div id="screen">
+    <canvas id="game" width="800" height="600"></canvas>
+    <div id="crt" aria-hidden="true"></div>
+  </div>
+  <div id="hint">&larr; &uarr; &darr; &rarr; / WASD : mover &nbsp;&middot;&nbsp; Space : atirar / confirmar &nbsp;&middot;&nbsp; R : ranking &nbsp;&middot;&nbsp; P : pausa &nbsp;&middot;&nbsp; C : efeito TV</div>
 
   <div id="nameEntry" class="hidden">
     <label for="nameInput">SEU NOME</label>
@@ -29,26 +33,27 @@
     <button id="nameSave">COMEÇAR</button>
   </div>
 
-  <script src="src/sprites.js?v=20261210r"></script>
-  <script src="src/vendor/zzfx.js?v=20261210r"></script>
-  <script src="src/audio.js?v=20261210r"></script>
-  <script src="src/juice.js?v=20261210r"></script>
-  <script src="src/input.js?v=20261210r"></script>
-  <script src="src/ui.js?v=20261210r"></script>
-  <script src="src/touch.js?v=20261210r"></script>
-  <script src="src/ships.js?v=20261210r"></script>
-  <script src="src/stages.js?v=20261210r"></script>
-  <script src="src/entities.js?v=20261210r"></script>
-  <script src="src/config.js?v=20261210r"></script>
-  <script src="src/scoreboard.js?v=20261210r"></script>
-  <script src="src/net.js?v=20261210r"></script>
-  <script src="src/vendor/qrcode.js?v=20261210r"></script>
-  <script src="src/qr.js?v=20261210r"></script>
-  <script src="src/coop.js?v=20261210r"></script>
-  <script src="src/coopSync.js?v=20261210r"></script>
-  <script src="src/native.js?v=20261210r"></script>
-  <script src="src/game.js?v=20261210r"></script>
-  <script src="src/main.js?v=20261210r"></script>
-  <script src="src/immersive.js?v=20261210r"></script>
+  <script src="src/sprites.js?v=20261210s"></script>
+  <script src="src/vendor/zzfx.js?v=20261210s"></script>
+  <script src="src/audio.js?v=20261210s"></script>
+  <script src="src/juice.js?v=20261210s"></script>
+  <script src="src/input.js?v=20261210s"></script>
+  <script src="src/ui.js?v=20261210s"></script>
+  <script src="src/touch.js?v=20261210s"></script>
+  <script src="src/ships.js?v=20261210s"></script>
+  <script src="src/stages.js?v=20261210s"></script>
+  <script src="src/entities.js?v=20261210s"></script>
+  <script src="src/config.js?v=20261210s"></script>
+  <script src="src/scoreboard.js?v=20261210s"></script>
+  <script src="src/net.js?v=20261210s"></script>
+  <script src="src/vendor/qrcode.js?v=20261210s"></script>
+  <script src="src/qr.js?v=20261210s"></script>
+  <script src="src/coop.js?v=20261210s"></script>
+  <script src="src/coopSync.js?v=20261210s"></script>
+  <script src="src/native.js?v=20261210s"></script>
+  <script src="src/crt.js?v=20261210s"></script>
+  <script src="src/game.js?v=20261210s"></script>
+  <script src="src/main.js?v=20261210s"></script>
+  <script src="src/immersive.js?v=20261210s"></script>
 </body>
 </html>

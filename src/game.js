@@ -688,6 +688,7 @@
       }
 
       if (this.state === STATES.MENU) {
+        if (ns.input.pressed('crt')) { ns.crt.toggle(); return; } // TV look on/off
         if (ns.input.pressed('ranking')) { this.openRanking(STATES.MENU); return; }
         if (ns.input.pressed('duo')) {
           ns.audio.enable();
@@ -1439,6 +1440,8 @@
       this.button('2 JOGADORES' + this.kb('2'), this.w / 2, this.h / 2 + 114 * this.S, 260, 40, 'duo');
       this.ent(4);
       this.button('RANKING' + this.kb('R'), this.w / 2, this.h / 2 + 166 * this.S, 260, 40, 'ranking');
+      // Retro TV look on/off (top-right corner, out of the way of the menu).
+      this.button('TV ' + (ns.crt.on ? 'ON' : 'OFF') + this.kb('C'), this.w - 78 * this.S, 34 * this.S, 120, 30, 'crt', { fixedW: false, size: 14 });
       this.ent(5);
       if (!this.touchMode) {
         this.text('arrows / WASD = move    Space = fire    P = pause', this.w / 2, this.fb - 40, 13, '#666');

@@ -7,7 +7,7 @@ não sai do jogo: na tela de pareamento, o outro celular (iPhone ou Android) enc
 traseira deste e abre o convite.
 
 Pacote `com.axisinvaders.nfcbridge` (o mesmo do protótipo "Axis NFC" 0.1, então instala
-por cima dele, com a mesma chave). Versão atual: **0.2** (versionCode 2).
+por cima dele, com a mesma chave). Versão atual: **0.3** (versionCode 3; 0.3 só acrescenta o ícone com o logo do jogo).
 
 **Baixar no celular:** https://tiagosalviatto.github.io/axis-invaders/android-nfc-bridge/apk/axis-nfc-bridge.apk
 

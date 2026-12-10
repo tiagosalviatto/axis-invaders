@@ -149,12 +149,13 @@ sala). Acrescente `?net` à URL do jogo para ver a conexão (latência, mensagen
 | `2`                   | Jogar em dupla (menu)                        |
 | `Esc`                 | Voltar                                       |
 | `P`                   | Pausar                                       |
+| `C`                   | Efeito TV (scanlines) liga/desliga (menu)    |
 | qualquer tecla        | Avançar as cutscenes                         |
 
 Os botões da tela também funcionam com o mouse.
 
 **Toque (celular)**: toque nos botões; arraste em qualquer lugar para mover (tiro automático);
-toque para avançar as cutscenes; **II** para pausar.
+toque para avançar as cutscenes; **II** para pausar; **TV** (canto do menu) liga/desliga o efeito retrô.
 
 ## Como rodar
 
@@ -187,6 +188,10 @@ sem isso, celulares podem misturar arquivos velhos e novos.
   que encolhem e voltam com leve *overshoot* ao toque (com um toque de vibração no Android) e
   realce no *hover* do PC, carta da nave escolhida que "pula", barras de atributo que enchem e
   barra de vida do chefe que drena com atraso. Curvas de *easing* de Robert Penner.
+- Efeito TV retrô (`src/crt.js`): scanlines suaves e cantos escurecidos numa camada CSS sobre o
+  canvas, desenhada pelo navegador (o loop do jogo não gasta nada com ela), e a tela "ligando"
+  como uma TV velha ao abrir. Botão **TV** no canto do menu (ou tecla `C`); a escolha fica
+  salva no aparelho.
 - Input por **ações** (teclado, mouse e toque alimentam a mesma camada) via Pointer Events;
   botões desenhados no próprio canvas.
 - No celular, canvas em retrato com a resolução real da tela (até 2×); *web app manifest*

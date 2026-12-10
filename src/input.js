@@ -10,6 +10,7 @@
     ranking: ['KeyR'],
     duo:     ['Digit2', 'Numpad2'],
     pause:   ['KeyP'],
+    crt:     ['KeyC'],
     left:    ['ArrowLeft', 'KeyA'],
     right:   ['ArrowRight', 'KeyD'],
     up:      ['ArrowUp', 'KeyW'],
